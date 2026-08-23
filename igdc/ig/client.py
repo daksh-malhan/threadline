@@ -1,0 +1,208 @@
+from __future__ import annotations
+import asyncio, logging, threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Protocol, runtime_checkable
+
+from igdc.core.models import Attachment, AttachmentKind, Message, Participant, ThreadSnapshot
+from igdc.core.pacing import Pacer
+
+log = logging.getLogger(__name__)
+
+
+class IGError(Exception):
+    """Anything Instagram refused that is not a challenge or a rate limit."""
+
+
+class IGChallenge(IGError):
+    """Instagram wants a human: checkpoint, challenge, or login_required."""
+
+
+class IGRateLimited(IGError):
+    """Instagram asked us to slow down. Back off; never retry immediately."""
+
+
+def _translate(exc: Exception) -> IGError:
+    """Map instagrapi exceptions by *name*, not by import path — instagrapi
+    moves its exception module around between releases and §14 keys off these
+    three types."""
+    name = type(exc).__name__
+    text = f"{name} {exc}"
+    if "Challenge" in name or "LoginRequired" in name or "login_required" in text:
+        return IGChallenge(text)
+    if ("PleaseWait" in name or "RateLimit" in name or "Throttled" in name
+            or "feedback_required" in text or "429" in text):
+        return IGRateLimited(text)
+    return IGError(text)
+
+
+@runtime_checkable
+class IGClient(Protocol):
+    """The only Instagram surface the rest of the project may talk to.
+    Instagram's own data shapes stop here."""
+
+    def fetch_inbox(self, limit: int = 20) -> list[ThreadSnapshot]: ...
+    def fetch_messages(self, thread_id: str, limit: int = 25) -> list[Message]: ...
+    def send_text(self, thread_id: str, text: str) -> str: ...            # returns item_id
+    def send_photo(self, thread_id: str, path: Path) -> str: ...
+    def send_video(self, thread_id: str, path: Path) -> str: ...
+    def user_id_from_username(self, username: str) -> str: ...
+    def thread_with_users(self, user_ids: list[str]) -> ThreadSnapshot: ...
+    def download(self, url: str, dest: Path) -> Path: ...
+    @property
+    def me_id(self) -> str: ...
+
+
+def _utc(value: Any) -> datetime:
+    """instagrapi hands back naive datetimes or epochs depending on the field."""
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    epoch = float(value)
+    if epoch > 1e12:  # microseconds
+        epoch /= 1e6
+    return datetime.fromtimestamp(epoch, tz=timezone.utc)
+
+
+def _str(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _participant(user: Any) -> Participant:
+    username = _str(getattr(user, "username", ""))
+    return Participant(
+        ig_user_id=_str(getattr(user, "pk", "")),
+        username=username,
+        display_name=_str(getattr(user, "full_name", "")) or username,
+        avatar_url=_str(getattr(user, "profile_pic_url", "")) or None,
+    )
+
+
+def _kind(item: Any) -> AttachmentKind:
+    item_type = _str(getattr(item, "item_type", ""))
+    if item_type == "media":
+        media = getattr(item, "media", None)
+        return "video" if getattr(media, "media_type", 1) == 2 else "photo"
+    if item_type == "voice_media":
+        return "voice"
+    if item_type in ("media_share", "clip", "story_share"):
+        return "share"
+    return "other"
+
+
+def _attachments(item: Any) -> tuple[Attachment, ...]:
+    kind = _kind(item)
+    if kind == "other" and not getattr(item, "media", None):
+        return ()
+    media = getattr(item, "media", None) or getattr(item, "voice_media", None) or getattr(item, "clip", None)
+    url = getattr(media, "video_url", None) or getattr(media, "thumbnail_url", None) or getattr(media, "audio", None)
+    if url is None:
+        return ()
+    suffix = ".mp4" if kind in ("video", "voice") else ".jpg"
+    return (Attachment(kind=kind, url=_str(url),
+                       filename=f"{_str(getattr(item, 'id', 'media'))}{suffix}",
+                       caption=_str(getattr(media, "caption_text", "")) or None),)
+
+
+def _message(item: Any, thread_id: str, me_id: str) -> Message:
+    sender_id = _str(getattr(item, "user_id", ""))
+    return Message(
+        item_id=_str(getattr(item, "id", "")),
+        thread_id=thread_id,
+        sender_id=sender_id,
+        timestamp=_utc(getattr(item, "timestamp", 0)),
+        text=getattr(item, "text", None) or None,
+        attachments=_attachments(item),
+        reply_to_item_id=_str(getattr(getattr(item, "reply", None), "id", "")) or None,
+        is_from_me=sender_id == me_id,
+    )
+
+
+def _snapshot(thread: Any, me_id: str) -> ThreadSnapshot:
+    users = list(getattr(thread, "users", []) or [])
+    participants = tuple(_participant(u) for u in users)
+    messages = list(getattr(thread, "messages", []) or [])
+    last = messages[0].timestamp if messages else getattr(thread, "last_activity_at", 0)
+    title = _str(getattr(thread, "thread_title", "")) or ", ".join(p.username for p in participants)
+    return ThreadSnapshot(
+        thread_id=_str(getattr(thread, "id", "")),
+        title=title,
+        is_group=bool(getattr(thread, "is_group", False)),
+        participants=participants,
+        last_activity=_utc(last),
+    )
+
+
+class InstagrapiClient:
+    """Single-flight instagrapi wrapper.
+
+    Every public method goes through `_call`, which holds one lock and paces
+    the call. Nothing here ever marks a thread as seen.
+    """
+
+    def __init__(self, client: Any, pacer: Pacer) -> None:
+        self._c = client
+        self._pacer = pacer
+        self._lock = threading.Lock()
+        self._me_id: str | None = None
+
+    def _call(self, fn: Callable[[], Any]) -> Any:
+        """The single-flight gate. Nothing calls instagrapi except through here."""
+        with self._lock:
+            self._pacer.wait()
+            try:
+                return fn()
+            except Exception as exc:
+                raise _translate(exc) from exc
+
+    async def run(self, fn: Callable[[], Any]) -> Any:
+        """Async bridge — keeps the Discord event loop unblocked."""
+        return await asyncio.to_thread(self._call, fn)
+
+    @property
+    def me_id(self) -> str:
+        if self._me_id is None:
+            self._me_id = _str(self._call(lambda: self._c.user_id))
+        return self._me_id
+
+    def fetch_inbox(self, limit: int = 20) -> list[ThreadSnapshot]:
+        threads = self._call(lambda: self._c.direct_threads(amount=limit))
+        me_id = self.me_id
+        return [_snapshot(t, me_id) for t in threads]
+
+    def fetch_messages(self, thread_id: str, limit: int = 25) -> list[Message]:
+        items = self._call(lambda: self._c.direct_messages(thread_id, amount=limit))
+        me_id = self.me_id
+        # instagrapi returns newest-first; the project speaks chronological.
+        return [_message(i, thread_id, me_id) for i in reversed(list(items))]
+
+    def send_text(self, thread_id: str, text: str) -> str:
+        item = self._call(lambda: self._c.direct_send(text, thread_ids=[thread_id]))
+        return _str(getattr(item, "id", ""))
+
+    def send_photo(self, thread_id: str, path: Path) -> str:
+        item = self._call(lambda: self._c.direct_send_photo(Path(path), thread_ids=[thread_id]))
+        return _str(getattr(item, "id", ""))
+
+    def send_video(self, thread_id: str, path: Path) -> str:
+        item = self._call(lambda: self._c.direct_send_video(Path(path), thread_ids=[thread_id]))
+        return _str(getattr(item, "id", ""))
+
+    def user_id_from_username(self, username: str) -> str:
+        return _str(self._call(lambda: self._c.user_id_from_username(username)))
+
+    def thread_with_users(self, user_ids: list[str]) -> ThreadSnapshot:
+        thread = self._call(lambda: self._c.direct_thread_by_participants(user_ids))
+        return _snapshot(thread, self.me_id)
+
+    def download(self, url: str, dest: Path) -> Path:
+        import httpx
+
+        def _fetch() -> Path:
+            with httpx.stream("GET", url, follow_redirects=True, timeout=30) as response:
+                response.raise_for_status()
+                with open(dest, "wb") as fh:
+                    for chunk in response.iter_bytes():
+                        fh.write(chunk)
+            return Path(dest)
+
+        return self._call(_fetch)
