@@ -130,4 +130,6 @@ uv run python -m igdc.main                   # run the bridge
 
 ## Deviations from the plan
 
-None yet. Append dated entries here as they happen — one line each, with the reason.
+Append dated entries here as they happen — one line each, with the reason.
+
+- **2026-08-23** — `.gitignore` and the git repo already exist (created during planning), so §0 Step 2 is satisfied. Verify the file covers everything §0 lists rather than overwriting it; it also carries graphify and `*.vsix` entries the plan does not mention.
