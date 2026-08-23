@@ -41,7 +41,7 @@ This plan is divided into **sections**. Each section is one session's work: it h
 | # | Section | Prereqs | Live IG? | Status | Notes / deviations |
 |---|---------|---------|----------|--------|--------------------|
 | 0 | Project scaffold, config, logging | — | no | [x] | Flat `igdc/` layout, not uv's `src/` (`module-root = ""` in pyproject). `.gitignore` pre-existed. `.env` holds **placeholder** Discord ids/token — replace before §6. pytest config in pyproject, `asyncio_mode = auto`. |
-| 1 | Domain models + Discord marker codec | 0 | no | [ ] | |
+| 1 | Domain models + Discord marker codec | 0 | no | [x] | Built test-first in two commits: models (test → impl), then markers (test → impl). Plan's Step 1 wrote `models.py` before its test; reordered so the model test failed first. Code and names are exactly as specified. |
 | 2 | SQLite cache store | 0, 1 | no | [ ] | |
 | 3 | Pacing, jitter, backoff, send caps | 0 | no | [ ] | |
 | 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | |
@@ -365,7 +365,7 @@ uv run python -m igdc.config     # prints "config OK" and the resolved values
 - Consumes: nothing.
 - Produces: `Participant`, `Attachment`, `Message`, `ThreadSnapshot`, `ReactionEvent`, `UnsendEvent`; `encode_thread_marker`, `decode_thread_marker`, `encode_message_marker`, `decode_message_marker`. Every later section depends on these exact names.
 
-- [ ] **Step 1: Write `igdc/core/models.py`**
+- [x] **Step 1: Write `igdc/core/models.py`**
 
 ```python
 from __future__ import annotations
@@ -432,7 +432,7 @@ class UnsendEvent:
     item_id: str
 ```
 
-- [ ] **Step 2: Write the failing marker test**
+- [x] **Step 2: Write the failing marker test**
 
 ```python
 # tests/test_markers.py
@@ -461,12 +461,12 @@ def test_decoders_return_none_on_unmarked_text():
     assert decode_message_marker("just a footer") is None
 ```
 
-- [ ] **Step 3: Run it and confirm it fails**
+- [x] **Step 3: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_markers.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'igdc.dc.markers'`
 
-- [ ] **Step 4: Implement `igdc/dc/markers.py`**
+- [x] **Step 4: Implement `igdc/dc/markers.py`**
 
 ```python
 from __future__ import annotations
@@ -497,12 +497,12 @@ def decode_message_marker(text: str | None) -> tuple[str, datetime] | None:
     return match.group(1), datetime.fromtimestamp(int(match.group(2)), tz=timezone.utc)
 ```
 
-- [ ] **Step 5: Run the tests and confirm they pass**
+- [x] **Step 5: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_markers.py -v`
 Expected: 4 passed
 
-- [ ] **Step 6: Write and pass the model test**
+- [x] **Step 6: Write and pass the model test**
 
 ```python
 # tests/test_models.py
@@ -527,7 +527,7 @@ def test_participant_lookup_by_id():
 
 Run: `uv run pytest tests/test_models.py -v` → 3 passed
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add -A && git commit -m "feat: domain models and Discord marker codec"
