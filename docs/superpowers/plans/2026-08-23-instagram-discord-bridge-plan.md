@@ -42,7 +42,7 @@ This plan is divided into **sections**. Each section is one session's work: it h
 |---|---------|---------|----------|--------|--------------------|
 | 0 | Project scaffold, config, logging | — | no | [x] | Flat `igdc/` layout, not uv's `src/` (`module-root = ""` in pyproject). `.gitignore` pre-existed. `.env` holds **placeholder** Discord ids/token — replace before §6. pytest config in pyproject, `asyncio_mode = auto`. |
 | 1 | Domain models + Discord marker codec | 0 | no | [x] | Built test-first in two commits: models (test → impl), then markers (test → impl). Plan's Step 1 wrote `models.py` before its test; reordered so the model test failed first. Code and names are exactly as specified. |
-| 2 | SQLite cache store | 0, 1 | no | [ ] | |
+| 2 | SQLite cache store | 0, 1 | no | [x] | Implemented exactly as written; 9 tests pass. The no-text grep in the Verification block matches the `Store` docstring's own "don't add a `body` column" warning — no schema column matches. Every column is an id, an epoch, or a rowid. |
 | 3 | Pacing, jitter, backoff, send caps | 0 | no | [ ] | |
 | 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | |
 | 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | |
@@ -554,7 +554,7 @@ uv run pytest -v    # 10 passed (3 config + 4 markers + 3 models)
 - Consumes: nothing at runtime; mirrors ids produced by §1's models.
 - Produces: `Store` with `open(path)`, `put_mapping`, `discord_thread_for`, `ig_thread_for`, `all_mappings`, `get_cursor`, `set_cursor`, `mark_seen`, `has_seen`, `mark_outbound`, `is_outbound`, `put_message_ref`, `discord_message_for`, `close`.
 
-- [ ] **Step 1: Write the failing store test**
+- [x] **Step 1: Write the failing store test**
 
 ```python
 # tests/test_store.py
@@ -616,12 +616,12 @@ def test_store_survives_reopen(tmp_path):
     s2.close()
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_store.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'igdc.core.store'`
 
-- [ ] **Step 3: Implement `igdc/core/store.py`**
+- [x] **Step 3: Implement `igdc/core/store.py`**
 
 ```python
 from __future__ import annotations
@@ -753,12 +753,12 @@ class Store:
         return row[0] if row else None
 ```
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_store.py -v`
 Expected: 9 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A && git commit -m "feat: SQLite cache store for mappings, cursors and dedupe"
