@@ -11,6 +11,10 @@ from igdc.core.pacing import AdaptiveSchedule
 
 log = logging.getLogger(__name__)
 
+# How often to re-check a paused bridge. Not a poll interval — while paused the
+# poller makes no Instagram calls at all, so there is nothing to jitter.
+PAUSED_RECHECK_SECONDS = 5.0
+
 
 class Poller:
     """Polls the Instagram inbox on a jittered, adaptive schedule and hands
@@ -23,7 +27,8 @@ class Poller:
                  schedule: AdaptiveSchedule | None = None,
                  on_error: Callable[[Exception], Any] | None = None,
                  inbox_limit: int = 20,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 challenge: Any = None) -> None:
         self.ig = ig
         self.router = router
         self.schedule = schedule or AdaptiveSchedule()
@@ -33,6 +38,11 @@ class Poller:
         self._last_activity: dict[str, datetime] = {}
         self._last_change = clock()
         self._running = False
+        self.challenge = challenge
+        self.ticks = 0
+        self.errors = 0
+        self.last_tick_at: float | None = None
+        self.next_delay: float | None = None
 
     async def tick(self) -> int:
         """One poll pass. Returns how many threads were handled."""
@@ -47,6 +57,7 @@ class Poller:
             except Exception as exc:
                 # One bad thread must not cost us the whole tick.
                 log.exception("thread %s failed this tick: %s", snap.thread_id, exc)
+                self.errors += 1
                 if self.on_error is not None:
                     result = self.on_error(exc)
                     if asyncio.iscoroutine(result):
@@ -57,23 +68,31 @@ class Poller:
             handled += 1
         if handled:
             self._last_change = self._clock()
+        self.ticks += 1
+        self.last_tick_at = time.time()
         return handled
 
     async def run(self) -> None:
         """Loop `tick()` forever with jittered, activity-adaptive delays."""
         self._running = True
         while self._running:
+            if self.challenge is not None and not self.challenge.running:
+                # Never poll past a challenge, a block, or a manual pause.
+                await asyncio.sleep(PAUSED_RECHECK_SECONDS)
+                continue
             try:
                 await self.tick()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 log.exception("poll tick failed: %s", exc)
+                self.errors += 1
                 if self.on_error is not None:
                     result = self.on_error(exc)
                     if asyncio.iscoroutine(result):
                         await result
             delay = self.schedule.next_delay(now=self._clock(), last_activity=self._last_change)
+            self.next_delay = delay
             await asyncio.sleep(delay)
 
     def stop(self) -> None:

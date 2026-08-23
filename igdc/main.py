@@ -17,9 +17,10 @@ from igdc.core.pacing import AdaptiveSchedule, Pacer, SendCap
 from igdc.core.router import Router
 from igdc.core.store import Store
 from igdc.dc.bot import DiscordGateway, DiscordMessageView, build_client
-from igdc.dc.control import setup_dm_command
+from igdc.dc.control import handle_control_message, setup_control_commands, setup_dm_command
 from igdc.dc.inbox import DiscordInbox
 from igdc.dc.outbound import OutboundHandler
+from igdc.ig.challenge import ChallengeManager
 from igdc.ig.client import InstagrapiClient
 from igdc.ig.poller import Poller
 from igdc.ig.session import SessionInvalid, SessionMissing, load_session
@@ -80,20 +81,36 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
     poller_task: asyncio.Task | None = None
     outbound: OutboundHandler | None = None
     live: tuple | None = None            # (ig, store, router, send_cap), once connected
+    poller: Poller | None = None
+
+    async def notify(text: str) -> None:
+        channel = client.get_channel(cfg.control_channel_id)
+        if channel is None:
+            log.warning("control channel %s not visible: %s", cfg.control_channel_id, text)
+            return
+        await channel.send(text)
+
+    challenge = ChallengeManager(on_notify=notify)
     tree = app_commands.CommandTree(client)
     setup_dm_command(tree, cfg.guild_id, cfg.owner_user_id, lambda: live)
+    setup_control_commands(tree, cfg.guild_id, cfg.owner_user_id,
+                           lambda: None if live is None else (challenge, poller, store))
 
     @client.event
     async def on_message(message) -> None:
+        view = DiscordMessageView(message)
+        if message.channel.id == cfg.control_channel_id:
+            await handle_control_message(view, challenge, cfg.owner_user_id)
+            return
         if outbound is None:
             return
-        outcome = await outbound.handle(DiscordMessageView(message))
+        outcome = await outbound.handle(view)
         if outcome.status != "ignored":
             log.info("outbound %s: %s", outcome.status, outcome.detail)
 
     @client.event
     async def on_ready() -> None:
-        nonlocal poller_task, outbound, live
+        nonlocal poller_task, outbound, live, poller
         log.info("connected to discord as %s", client.user)
         await tree.sync(guild=discord.Object(id=cfg.guild_id))
         gateway = DiscordGateway(client, cfg.inbox_channel_id)
@@ -136,7 +153,9 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             router=router,
             schedule=AdaptiveSchedule(active=cfg.poll_active, idle=cfg.poll_idle,
                                       active_window=cfg.active_window_seconds),
+            on_error=challenge.on_error,
             inbox_limit=cfg.inbox_thread_limit,
+            challenge=challenge,
         )
         poller_task = asyncio.create_task(poller.run(), name="ig-poller")
         log.info("poller started")

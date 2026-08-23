@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 from typing import Any
 
 import discord
@@ -103,4 +105,88 @@ def setup_dm_command(tree: app_commands.CommandTree, guild_id: int, owner_user_i
             view=_ConfirmDM(owner_user_id, on_send), ephemeral=True)
 
 
-__all__ = ["CONFIRM_TEXT", "execute_dm", "resolve_dm_target", "setup_dm_command"]
+
+
+# --- control channel --------------------------------------------------------
+
+CODE_RE = re.compile(r"^\s*(\d{6})\s*$")
+
+
+def format_status(state: Any, poller: Any, mappings: int) -> str:
+    """One glance: is it running, when did it last look, when will it look
+    again, how much is mapped, how much has gone wrong."""
+    def ago(stamp: float | None) -> str:
+        return "never" if stamp is None else f"{max(0.0, time.time() - stamp):.0f}s ago"
+
+    next_poll = "—" if poller is None or poller.next_delay is None else f"~{poller.next_delay:.0f}s"
+    return "\n".join([
+        f"**state** · {getattr(state, 'value', state)}",
+        f"**last poll** · {ago(getattr(poller, 'last_tick_at', None))}"
+        f" ({getattr(poller, 'ticks', 0)} ticks)",
+        f"**next poll** · {next_poll}",
+        f"**threads mapped** · {mappings}",
+        f"**errors** · {getattr(poller, 'errors', 0)}",
+    ])
+
+
+async def handle_control_message(message: Any, challenge: Any, owner_user_id: int) -> bool:
+    """A bare 6-digit message from the owner in `#ig-control` is a challenge
+    code. Returns whether it was treated as one."""
+    if message.author_id != owner_user_id or message.is_bot:
+        return False
+    match = CODE_RE.match(message.content or "")
+    if not match:
+        return False
+    accepted = await challenge.submit_code(match.group(1))
+    await message.add_reaction("✅" if accepted else "❌")
+    return True
+
+
+def setup_control_commands(tree: app_commands.CommandTree, guild_id: int, owner_user_id: int,
+                           context) -> None:
+    """`context()` returns (challenge, poller, store) or None if not connected."""
+    guild = discord.Object(id=guild_id)
+
+    async def _owner_only(interaction: discord.Interaction) -> bool:
+        if interaction.user.id == owner_user_id:
+            return True
+        await interaction.response.send_message("Not for you.", ephemeral=True)
+        return False
+
+    @tree.command(name="status", description="Is the bridge running?", guild=guild)
+    async def status(interaction: discord.Interaction) -> None:
+        if not await _owner_only(interaction):
+            return
+        parts = context()
+        if parts is None:
+            await interaction.response.send_message("Instagram is not connected.", ephemeral=True)
+            return
+        challenge, poller, store = parts
+        await interaction.response.send_message(
+            format_status(challenge.state, poller, len(store.all_mappings())), ephemeral=True)
+
+    @tree.command(name="pause", description="Stop polling Instagram", guild=guild)
+    async def pause(interaction: discord.Interaction) -> None:
+        if not await _owner_only(interaction):
+            return
+        parts = context()
+        if parts is None:
+            await interaction.response.send_message("Instagram is not connected.", ephemeral=True)
+            return
+        state = parts[0].pause("/pause")
+        await interaction.response.send_message(f"Bridge is now **{state.value}**.")
+
+    @tree.command(name="resume", description="Start polling Instagram again", guild=guild)
+    async def resume(interaction: discord.Interaction) -> None:
+        if not await _owner_only(interaction):
+            return
+        parts = context()
+        if parts is None:
+            await interaction.response.send_message("Instagram is not connected.", ephemeral=True)
+            return
+        state = parts[0].resume()
+        await interaction.response.send_message(f"Bridge is now **{state.value}**.")
+
+
+__all__ = ["CONFIRM_TEXT", "execute_dm", "format_status", "handle_control_message",
+           "resolve_dm_target", "setup_control_commands", "setup_dm_command"]
