@@ -256,6 +256,12 @@ class DiscordGateway:
         thread = self._client.get_channel(thread_id)
         return thread if thread is not None else await self._client.fetch_channel(thread_id)
 
+    async def add_member(self, thread_id: int, user_id: int) -> None:
+        """Adding someone to a thread is what puts it in their sidebar.
+        Harmless if they are already a member."""
+        thread = await self._thread(thread_id)
+        await thread.add_user(discord.Object(id=user_id))
+
     async def add_reaction(self, thread_id: int, message_id: int, emoji: str) -> None:
         thread = await self._thread(thread_id)
         message = await thread.fetch_message(message_id)

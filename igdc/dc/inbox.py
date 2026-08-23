@@ -78,10 +78,12 @@ class DiscordInbox:
 
     def __init__(self, gateway: Any, store: Store, ig: Any = None,
                  media_cache_dir: Path | str = "media_cache",
-                 attachment_limit_bytes: int = 8 * 1024 * 1024) -> None:
+                 attachment_limit_bytes: int = 8 * 1024 * 1024,
+                 owner_user_id: int | None = None) -> None:
         self.gateway = gateway
         self.store = store
         self.ig = ig
+        self.owner_user_id = owner_user_id
         self.media_cache_dir = Path(media_cache_dir)
         self.attachment_limit_bytes = attachment_limit_bytes
 
@@ -95,7 +97,26 @@ class DiscordInbox:
         footer = encode_thread_marker(snap.thread_id)
         thread_id = await self.gateway.create_thread(name, footer)
         self.store.put_mapping(snap.thread_id, thread_id)
+        await self._join(thread_id)
         return thread_id, True
+
+    async def _join(self, thread_id: int) -> bool:
+        """Discord lists a thread in the channel sidebar only for its members,
+        so the owner is added to every conversation."""
+        if self.owner_user_id is None:
+            return False
+        try:
+            await self.gateway.add_member(thread_id, self.owner_user_id)
+            return True
+        except Exception as exc:
+            log.info("could not add owner to thread %s: %s", thread_id, exc)
+            return False
+
+    async def join_threads(self, mappings: dict[str, int]) -> int:
+        joined = 0
+        for thread_id in mappings.values():
+            joined += int(await self._join(thread_id))
+        return joined
 
     async def post_backfill(self, discord_thread_id: int, messages: list[Message],
                             snap: ThreadSnapshot) -> None:

@@ -136,9 +136,12 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True,
         gateway = DiscordGateway(client, cfg.inbox_channel_id)
         inbox = DiscordInbox(gateway=gateway, store=store,
                              media_cache_dir=cfg.media_cache_dir,
-                             attachment_limit_bytes=cfg.attachment_limit_bytes)
+                             attachment_limit_bytes=cfg.attachment_limit_bytes,
+                             owner_user_id=cfg.owner_user_id)
         mappings = await inbox.rebuild_mappings()
         log.info("rebuilt %d mappings from discord", len(mappings))
+        joined = await inbox.join_threads(mappings)
+        log.info("owner is a member of %d threads (sidebar listing)", joined)
         seeded = await _seed_cursors(inbox, mappings)
         log.info("seeded %d cursors from discord markers", seeded)
         stale = _stale_threads(store, mappings)

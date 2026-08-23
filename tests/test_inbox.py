@@ -22,6 +22,7 @@ class FakeGateway:
         self.contents = {}           # message_id -> current content
         self.deleted = set()
         self.reject_emoji = set()
+        self.members = set()
     async def create_thread(self, name, footer):
         tid = next(self._next)
         self.threads[tid] = FakeThread(tid, name, footer)
@@ -41,6 +42,8 @@ class FakeGateway:
         self.contents[message_id] = content
     async def visible_content(self, thread_id, message_id):
         return self.contents.get(message_id, "")
+    async def add_member(self, thread_id, user_id):
+        self.members.add((thread_id, user_id))
     async def history_footers(self, thread_id, limit=100):
         thread = self.threads.get(thread_id)
         return list(thread.messages) if thread else []
@@ -107,3 +110,24 @@ async def test_unsend_strikes_through_the_text_that_was_there(inbox):
                              SNAP.participants[0])
     assert await inbox.mark_unsent(tid, "m1") is True
     assert inbox.gateway.contents[inbox.store.discord_message_for("m1")] == "~~oops~~ *(unsent)*"
+
+@pytest.mark.asyncio
+async def test_the_owner_is_added_to_every_thread_so_it_shows_in_the_sidebar(tmp_path):
+    """Discord only lists a thread in the channel sidebar for people who are
+    members of it. Without this every conversation is invisible until you open
+    #instagram and go looking."""
+    store = Store.open(tmp_path / "t.sqlite3")
+    inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42)
+    tid, created = await inbox.ensure_thread(SNAP)
+    assert created and (tid, 42) in inbox.gateway.members
+
+@pytest.mark.asyncio
+async def test_existing_threads_are_joined_on_startup(tmp_path):
+    """Threads created before this existed, and threads the owner has left,
+    both need picking up on boot."""
+    store = Store.open(tmp_path / "t.sqlite3")
+    inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42)
+    tid, _ = await inbox.ensure_thread(SNAP)
+    inbox.gateway.members.clear()
+    assert await inbox.join_threads({SNAP.thread_id: tid}) == 1
+    assert (tid, 42) in inbox.gateway.members
