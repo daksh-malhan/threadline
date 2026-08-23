@@ -44,7 +44,7 @@ This plan is divided into **sections**. Each section is one session's work: it h
 | 1 | Domain models + Discord marker codec | 0 | no | [x] | Built test-first in two commits: models (test → impl), then markers (test → impl). Plan's Step 1 wrote `models.py` before its test; reordered so the model test failed first. Code and names are exactly as specified. |
 | 2 | SQLite cache store | 0, 1 | no | [x] | Implemented exactly as written; 9 tests pass. The no-text grep in the Verification block matches the `Store` docstring's own "don't add a `body` column" warning — no schema column matches. Every column is an id, an epoch, or a rowid. |
 | 3 | Pacing, jitter, backoff, send caps | 0 | no | [x] | Implemented exactly as written; 8 tests pass, whole suite 27 passed in 0.38s. `--durations=5` slowest is 0.31s (§2's bounded-seen-set test) — nothing in pacing sleeps, clock/RNG/sleep are all injected. |
-| 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | Code + 3 unit tests done and committed (`d7bc4f1`); Steps 1–4, 6 ticked. **Step 5 (real login) NOT done** — needs the human at the password/2FA prompt, and `.env` still holds a placeholder `IG_USERNAME`. No `session.json` exists. Do not tick until `uv run python -m igdc.ig.session login` has run and the reload check passes. |
+| 4 | IG session + login CLI | 0, 3 | **yes** | [x] | Verified live 2026-08-23. Human ran `uv run python -m igdc.ig.session login`; `session.json` written at `-rw-------` (600) and is gitignored. Reload check printed `reload OK <handle>`. Device settings are reused from the existing file on relogin, never regenerated. |
 | 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | Code + 6 unit tests done and committed (`f68286f`); Steps 1–7, 9 ticked. Both static invariant greps print nothing. **Step 8 (live read-only smoke) NOT done** — blocked on §4's session. `_translate` matches on exception *class name*, so instagrapi moving its exception module cannot break §14. |
 | 6 | Discord bot, threads, rebuild-from-Discord | 0, 1, 2 | no | [x] | Verified live 2026-08-23 against a real bot and server. Selftest created thread `<thread-id>` in `#instagram` with starter footer `igt:selftest-thread`, message posted under the webhook identity `Selftest Person (@selftest)` with footer `igm:selftest-1787506863@...`. **Load-bearing gate passed:** deleted `igdc.sqlite3`, restarted, log read `rebuilt 1 mappings from discord` and the mapping table came back as `[('selftest-thread', <thread-id>)]`. `DiscordGateway.list_threads()` returns `DiscordThreadView`; `--selftest` is a permanent flag on `main.py`. |
 | 7 | Inbound text pipeline (poller + router) | 2, 3, 5, 6 | **yes** | [ ] | Code + 9 unit tests done and committed (`4de98a4`); Steps 1–9 ticked. **The 7-point live milestone gate has NOT been run** — no credentials, and §5/§6 are themselves unticked. `main.py` takes `--no-poll` for Discord-only runs. `test_handle_thread_forwards_in_chronological_order` now creates the thread first, because §8 makes a *newly created* thread backfill rather than forward. |
@@ -1108,7 +1108,7 @@ if __name__ == "__main__":  # uv run python -m igdc.ig.session login
 
 Run: `uv run pytest tests/test_session.py -v` → 3 passed
 
-- [ ] **Step 5: Perform the real login (manual, once)**
+- [x] **Step 5: Perform the real login (manual, once)**
 
 ```bash
 uv run python -m igdc.ig.session login
