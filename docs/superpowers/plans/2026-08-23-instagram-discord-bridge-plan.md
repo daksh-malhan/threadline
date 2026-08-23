@@ -40,7 +40,7 @@ This plan is divided into **sections**. Each section is one session's work: it h
 
 | # | Section | Prereqs | Live IG? | Status | Notes / deviations |
 |---|---------|---------|----------|--------|--------------------|
-| 0 | Project scaffold, config, logging | — | no | [ ] | |
+| 0 | Project scaffold, config, logging | — | no | [x] | Flat `igdc/` layout, not uv's `src/` (`module-root = ""` in pyproject). `.gitignore` pre-existed. `.env` holds **placeholder** Discord ids/token — replace before §6. pytest config in pyproject, `asyncio_mode = auto`. |
 | 1 | Domain models + Discord marker codec | 0 | no | [ ] | |
 | 2 | SQLite cache store | 0, 1 | no | [ ] | |
 | 3 | Pacing, jitter, backoff, send caps | 0 | no | [ ] | |
@@ -116,7 +116,7 @@ Copied verbatim from the spec. Every task's requirements implicitly include thes
 **Interfaces:**
 - Produces: `igdc.config.Config` (frozen dataclass), `igdc.config.load_config(env: Mapping[str, str]) -> Config`, `igdc.config.ConfigError`, `igdc.logging_setup.setup_logging(level: str, log_dir: Path) -> None`
 
-- [ ] **Step 1: Initialise the project**
+- [x] **Step 1: Initialise the project**
 
 ```bash
 uv init --package --name igdc --python 3.11
@@ -124,7 +124,7 @@ uv add "discord.py>=2.3" instagrapi httpx python-dotenv
 uv add --dev pytest pytest-asyncio
 ```
 
-- [ ] **Step 2: Write `.gitignore`**
+- [x] **Step 2: Write `.gitignore`**
 
 ```gitignore
 .venv/
@@ -138,7 +138,7 @@ media_cache/
 .pytest_cache/
 ```
 
-- [ ] **Step 3: Write `.env.example`**
+- [x] **Step 3: Write `.env.example`**
 
 ```dotenv
 # Discord — from https://discord.com/developers/applications
@@ -173,7 +173,7 @@ NEW_CONVOS_PER_DAY=3
 LOG_LEVEL=INFO
 ```
 
-- [ ] **Step 4: Write the failing config test**
+- [x] **Step 4: Write the failing config test**
 
 ```python
 # tests/test_config.py
@@ -202,12 +202,12 @@ def test_non_numeric_id_is_rejected():
     assert "OWNER_USER_ID" in str(exc.value)
 ```
 
-- [ ] **Step 5: Run it and confirm it fails**
+- [x] **Step 5: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_config.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'igdc.config'`
 
-- [ ] **Step 6: Implement `igdc/config.py`**
+- [x] **Step 6: Implement `igdc/config.py`**
 
 ```python
 from __future__ import annotations
@@ -292,12 +292,12 @@ def load_config(env: Mapping[str, str]) -> Config:
     )
 ```
 
-- [ ] **Step 7: Run the tests and confirm they pass**
+- [x] **Step 7: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_config.py -v`
 Expected: 3 passed
 
-- [ ] **Step 8: Implement `igdc/logging_setup.py`**
+- [x] **Step 8: Implement `igdc/logging_setup.py`**
 
 ```python
 from __future__ import annotations
@@ -318,7 +318,7 @@ def setup_logging(level: str, log_dir: Path) -> None:
     logging.getLogger("discord").setLevel(logging.WARNING)
 ```
 
-- [ ] **Step 9: Add a config-check entrypoint to `igdc/config.py`**
+- [x] **Step 9: Add a config-check entrypoint to `igdc/config.py`**
 
 ```python
 if __name__ == "__main__":  # python -m igdc.config
@@ -336,7 +336,7 @@ if __name__ == "__main__":  # python -m igdc.config
         print(f"  {field} = {shown}")
 ```
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add -A && git commit -m "feat: project scaffold, config validation, logging"

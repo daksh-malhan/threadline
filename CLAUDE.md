@@ -133,3 +133,6 @@ uv run python -m igdc.main                   # run the bridge
 Append dated entries here as they happen — one line each, with the reason.
 
 - **2026-08-23** — `.gitignore` and the git repo already exist (created during planning), so §0 Step 2 is satisfied. Verify the file covers everything §0 lists rather than overwriting it; it also carries graphify and `*.vsix` entries the plan does not mention.
+- **2026-08-23** — §0 Step 1: `uv init --package` produces a `src/igdc/` layout; flattened to `igdc/` to match the plan's File Structure, with `[tool.uv.build-backend] module-root = ""` in `pyproject.toml`. Import path is unchanged (`igdc.config`).
+- **2026-08-23** — §0: pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`, `asyncio_mode = "auto"`); the plan does not spell this out. Async tests from §5 on need no `@pytest.mark.asyncio`.
+- **2026-08-23** — §0 Verification: `.env` was created from `.env.example` with **placeholder** Discord ids and token (`111111111111111111` etc.) so `python -m igdc.config` could be verified. Real values are required before §6; §4 needs a real `IG_USERNAME`.
