@@ -78,3 +78,17 @@ def load_config(env: Mapping[str, str]) -> Config:
         new_convos_per_day=_int(env, "NEW_CONVOS_PER_DAY", 3),
         log_level=env.get("LOG_LEVEL", "INFO").upper(),
     )
+
+if __name__ == "__main__":  # python -m igdc.config
+    import os, sys
+    from dotenv import load_dotenv
+    load_dotenv()
+    try:
+        cfg = load_config(os.environ)
+    except ConfigError as exc:
+        print(f"CONFIG ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print("config OK")
+    for field, value in cfg.__dict__.items():
+        shown = "***" if "token" in field else value
+        print(f"  {field} = {shown}")
