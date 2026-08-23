@@ -43,7 +43,7 @@ This plan is divided into **sections**. Each section is one session's work: it h
 | 0 | Project scaffold, config, logging | — | no | [x] | Flat `igdc/` layout, not uv's `src/` (`module-root = ""` in pyproject). `.gitignore` pre-existed. `.env` holds **placeholder** Discord ids/token — replace before §6. pytest config in pyproject, `asyncio_mode = auto`. |
 | 1 | Domain models + Discord marker codec | 0 | no | [x] | Built test-first in two commits: models (test → impl), then markers (test → impl). Plan's Step 1 wrote `models.py` before its test; reordered so the model test failed first. Code and names are exactly as specified. |
 | 2 | SQLite cache store | 0, 1 | no | [x] | Implemented exactly as written; 9 tests pass. The no-text grep in the Verification block matches the `Store` docstring's own "don't add a `body` column" warning — no schema column matches. Every column is an id, an epoch, or a rowid. |
-| 3 | Pacing, jitter, backoff, send caps | 0 | no | [ ] | |
+| 3 | Pacing, jitter, backoff, send caps | 0 | no | [x] | Implemented exactly as written; 8 tests pass, whole suite 27 passed in 0.38s. `--durations=5` slowest is 0.31s (§2's bounded-seen-set test) — nothing in pacing sleeps, clock/RNG/sleep are all injected. |
 | 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | |
 | 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | |
 | 6 | Discord bot, threads, rebuild-from-Discord | 0, 1, 2 | no | [ ] | |
@@ -786,7 +786,7 @@ grep -nE "\b(text|body|content|caption)\b" igdc/core/store.py | grep -i "column\
 **Interfaces:**
 - Produces: `Pacer(min_gap, jitter, rng, clock, sleep)` with `wait()`; `AdaptiveSchedule(active, idle, active_window, rng)` with `next_delay(now, last_activity)`; `Backoff(base, factor, cap)` with `next_delay()` / `reset()`; `SendCap(per_hour, new_convos_per_day, clock)` with `allow_send()`, `record_send()`, `allow_new_convo()`, `record_new_convo()`.
 
-- [ ] **Step 1: Write the failing pacing test**
+- [x] **Step 1: Write the failing pacing test**
 
 ```python
 # tests/test_pacing.py
@@ -855,12 +855,12 @@ def test_new_conversation_cap_is_daily():
     assert cap.allow_new_convo() is True
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_pacing.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'igdc.core.pacing'`
 
-- [ ] **Step 3: Implement `igdc/core/pacing.py`**
+- [x] **Step 3: Implement `igdc/core/pacing.py`**
 
 ```python
 from __future__ import annotations
@@ -959,12 +959,12 @@ class SendCap:
         self._convos.append(self._clock())
 ```
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_pacing.py -v`
 Expected: 8 passed
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A && git commit -m "feat: pacing, adaptive polling, backoff and send caps"
