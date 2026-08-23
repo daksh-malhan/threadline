@@ -55,3 +55,31 @@ def download_for_discord(ig: Any, attachment: Attachment, cache_dir: Path,
         return MediaResult(None, f"[{attachment.kind}] too large for Discord — "
                                  f"{attachment.url} {EXPIRY_NOTE}")
     return MediaResult(path, None)
+
+
+# --- outbound ---------------------------------------------------------------
+
+PHOTO_SUFFIXES = frozenset({".jpg", ".jpeg", ".png"})
+VIDEO_SUFFIXES = frozenset({".mp4", ".mov"})
+
+
+def outbound_kind(filename: str) -> str | None:
+    """`photo`, `video`, or None for anything Instagram will not take as a DM
+    attachment. Refusing by name is deliberate: it happens before the download
+    and before the send, so an unsupported file costs no Instagram call."""
+    suffix = Path(filename).suffix.lower()
+    if suffix in PHOTO_SUFFIXES:
+        return "photo"
+    if suffix in VIDEO_SUFFIXES:
+        return "video"
+    return None
+
+
+async def fetch_discord_attachment(attachment: Any, cache_dir: Path | str) -> Path:
+    """Stage a Discord attachment on disk so instagrapi can upload it. The
+    caller owns deletion — see `OutboundHandler._send_media`."""
+    cache = Path(cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    dest = cache / Path(attachment.filename).name
+    await attachment.save(dest)
+    return dest

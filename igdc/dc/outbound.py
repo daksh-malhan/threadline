@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
+
+from igdc.dc.media import fetch_discord_attachment, outbound_kind
 
 log = logging.getLogger(__name__)
 
@@ -26,9 +29,11 @@ class OutboundHandler:
     bridge answers its own mirrored messages and feeds itself forever.
     """
 
-    def __init__(self, store: Any, ig: Any, send_cap: Any, owner_user_id: int) -> None:
+    def __init__(self, store: Any, ig: Any, send_cap: Any, owner_user_id: int,
+                 cache_dir: Path | str = "media_cache") -> None:
         self.store, self.ig, self.send_cap = store, ig, send_cap
         self.owner_user_id = owner_user_id
+        self.cache_dir = Path(cache_dir)
 
     async def handle(self, message: Any) -> SendOutcome:
         if message.is_bot or message.webhook_id:
@@ -45,7 +50,47 @@ class OutboundHandler:
             return SendOutcome("ignored", "nothing to send")
         if not self.send_cap.allow_send():
             return await self._refuse(message, "hourly send cap reached — nothing was sent")
+        if message.attachments:
+            # Validate every attachment before sending anything, so a rejected
+            # second file cannot leave the first one half-sent.
+            for attachment in message.attachments:
+                if outbound_kind(attachment.filename) is None:
+                    suffix = Path(attachment.filename).suffix.lstrip(".") or attachment.filename
+                    return await self._refuse(
+                        message,
+                        f"Instagram will not take a {suffix} as a DM attachment "
+                        f"({attachment.filename})")
+            outcome = await self._send_media(message, ig_thread_id)
+            if outcome.status != "sent":
+                return outcome
+            if not text:
+                return outcome
         return await self._send_text(message, ig_thread_id, text)
+
+    async def _send_media(self, message: Any, ig_thread_id: str) -> SendOutcome:
+        """Media first, caption second — the same order Instagram itself uses."""
+        staged: list[Path] = []
+        try:
+            for attachment in message.attachments:
+                kind = outbound_kind(attachment.filename)
+                path = await fetch_discord_attachment(attachment, self.cache_dir)
+                staged.append(path)
+                send = self.ig.send_photo if kind == "photo" else self.ig.send_video
+                try:
+                    item_id = await asyncio.to_thread(send, ig_thread_id, path)
+                except Exception as exc:
+                    return await self._fail(message, str(exc))
+                self.store.mark_outbound(item_id)
+                self.send_cap.record_send()
+        finally:
+            # No local archive, ever — the cache is a staging area.
+            for path in staged:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning("could not delete staged media %s: %s", path, exc)
+        await self._react(message, "✅")
+        return SendOutcome("sent", "media")
 
     async def _send_text(self, message: Any, ig_thread_id: str, text: str) -> SendOutcome:
         try:

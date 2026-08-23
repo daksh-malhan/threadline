@@ -120,7 +120,8 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
         outbound = OutboundHandler(store=store, ig=ig,
                                    send_cap=SendCap(per_hour=cfg.sends_per_hour,
                                                     new_convos_per_day=cfg.new_convos_per_day),
-                                   owner_user_id=cfg.owner_user_id)
+                                   owner_user_id=cfg.owner_user_id,
+                                   cache_dir=cfg.media_cache_dir)
         poller = Poller(
             ig=ig,
             router=router,
