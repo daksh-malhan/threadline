@@ -79,7 +79,9 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
         nonlocal poller_task
         log.info("connected to discord as %s", client.user)
         gateway = DiscordGateway(client, cfg.inbox_channel_id)
-        inbox = DiscordInbox(gateway=gateway, store=store)
+        inbox = DiscordInbox(gateway=gateway, store=store,
+                             media_cache_dir=cfg.media_cache_dir,
+                             attachment_limit_bytes=cfg.attachment_limit_bytes)
         mappings = await inbox.rebuild_mappings()
         log.info("rebuilt %d mappings from discord", len(mappings))
         seeded = await _seed_cursors(inbox, mappings)
@@ -96,6 +98,7 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             # and stay up on the Discord side rather than crash-looping.
             log.error("instagram session unusable, not polling: %s", exc)
             return
+        inbox.ig = ig            # media downloads go through the paced client
         router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id,
                         backfill_messages=cfg.backfill_messages)
         poller = Poller(

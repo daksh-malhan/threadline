@@ -4,8 +4,11 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from pathlib import Path
+
 from igdc.core.models import Message, Participant, ThreadSnapshot
 from igdc.core.store import Store
+from igdc.dc.media import download_for_discord
 from igdc.dc.markers import (
     decode_message_marker,
     decode_thread_marker,
@@ -69,9 +72,14 @@ class DiscordInbox:
     in, the messages posted into it, and the markers that make Discord — not
     SQLite — the system of record."""
 
-    def __init__(self, gateway: Any, store: Store) -> None:
+    def __init__(self, gateway: Any, store: Store, ig: Any = None,
+                 media_cache_dir: Path | str = "media_cache",
+                 attachment_limit_bytes: int = 8 * 1024 * 1024) -> None:
         self.gateway = gateway
         self.store = store
+        self.ig = ig
+        self.media_cache_dir = Path(media_cache_dir)
+        self.attachment_limit_bytes = attachment_limit_bytes
 
     async def ensure_thread(self, snap: ThreadSnapshot) -> tuple[int, bool]:
         """Returns (discord_thread_id, created). `created` is what tells the
@@ -101,15 +109,43 @@ class DiscordInbox:
                 footer="",
             )
 
+    def _collect_media(self, msg: Message) -> tuple[list[Path], list[str]]:
+        """Download what Discord can carry; describe what it cannot."""
+        files: list[Path] = []
+        fallbacks: list[str] = []
+        if self.ig is None:
+            for attachment in msg.attachments:
+                fallbacks.append(f"[{attachment.kind}] {attachment.url or ''}".strip())
+            return files, fallbacks
+        for attachment in msg.attachments:
+            result = download_for_discord(self.ig, attachment, self.media_cache_dir,
+                                          self.attachment_limit_bytes)
+            if result.path is not None:
+                files.append(result.path)
+            elif result.fallback_text:
+                fallbacks.append(result.fallback_text)
+        return files, fallbacks
+
     async def post_message(self, discord_thread_id: int, msg: Message, sender: Participant) -> int:
         footer = encode_message_marker(msg.item_id, msg.timestamp)
-        message_id = await self.gateway.post_webhook(
-            thread_id=discord_thread_id,
-            username=sender.label,
-            avatar_url=sender.avatar_url,
-            content=msg.text or "",
-            footer=footer,
-        )
+        files, fallbacks = self._collect_media(msg)
+        content = "\n".join(part for part in [msg.text or "", *fallbacks] if part)
+        try:
+            message_id = await self.gateway.post_webhook(
+                thread_id=discord_thread_id,
+                username=sender.label,
+                avatar_url=sender.avatar_url,
+                content=content,
+                footer=footer,
+                files=files or None,
+            )
+        finally:
+            # No local archive, ever. The cache is a staging area, not storage.
+            for path in files:
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning("could not delete cached media %s: %s", path, exc)
         self.store.mark_seen(msg.item_id)
         self.store.put_message_ref(msg.item_id, message_id)
         self.store.set_cursor(msg.thread_id, msg.timestamp)
