@@ -22,7 +22,8 @@ It compresses **what you say**, never what you write. Code, tests, commit messag
 3. Read only that section. Work task by task, TDD: failing test → run it → implement → run it → commit.
 4. Run the section's **Verification** block in full. Paste the real output into your report.
 5. Tick the checkbox, fill the Notes cell, commit that with the section's work.
-6. Report what you built, what you verified, and what the next section's author needs to know.
+6. Rebuild the knowledge graph: `/graphify . --update`. Always, every section, without being asked.
+7. Report what you built, what you verified, and what the next section's author needs to know.
 
 Never tick a box for unverified work. The tracker is the only memory between sessions.
 
@@ -131,7 +132,7 @@ uv run python -m igdc.main                   # run the bridge
 
 - **`/find-skills`** (`find-skills:find-skills`) — analyses this repo and surfaces Claude Code skills or plugins from known marketplaces that would help. Run it whenever you hit unfamiliar territory and suspect there is a better tool than improvising: before writing Discord or `instagrapi` glue by hand, when the tests need a fixture pattern you do not know, or when a section's tooling (launchd, webhooks, media handling) is outside what you have used here. Cheap to ask, and it beats reinventing something that already exists.
 - **`/caveman`** (`caveman:caveman`) — ultra-compressed reply mode, roughly 75% fewer tokens with full technical accuracy. **Activated at the start of every session — see § At the start of every session.** It compresses **what you say**, never what you write: code, tests, commit messages, spec and plan edits, and `CLAUDE.md` stay in full prose. Do not use it for a section's verification report — the human needs to read that clearly.
-- **`/graphify query "<question>"`** — this project already has a knowledge graph in `graphify-out/`. Ask it before grepping when the question is architectural ("what depends on the marker codec?", "why does §11 need §7?"). Rebuild with `/graphify . --update` after a section lands so the graph keeps up with the code.
+- **`/graphify query "<question>"`** — this project already has a knowledge graph in `graphify-out/`. Ask it before grepping when the question is architectural ("what depends on the marker codec?", "why does §11 need §7?"). **Rebuilding it is mandatory, not optional: run `/graphify . --update` at the end of every section, after the verification block passes and before reporting to the human.** Do not ask whether to rebuild — a stale graph silently gives wrong answers to the next session, which is worse than no graph. Commit the refreshed `graphify-out/` alongside the section tick.
 - **Superpowers process skills** — `superpowers:test-driven-development` for the inner loop, `superpowers:systematic-debugging` when something fails and the cause is not obvious, `superpowers:verification-before-completion` before claiming a section is done.
 
 ## Deviations from the plan
