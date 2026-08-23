@@ -83,3 +83,36 @@ def test_the_bridges_own_notices_do_not_burn_an_identity_slot():
     """Backfill and notices post as `igdc`. Giving them a dedicated webhook
     would spend one of the twelve slots meant for real people."""
     assert _webhook_name("sarah_k") != "igdc"
+
+
+def test_rewriting_an_old_message_moves_the_marker_out_of_sight():
+    from igdc.dc.bot import rewritten_content
+    from igdc.dc.markers import reveal_marker, visible_text
+    out = rewritten_content("holy degen lfmao 😭", "igm:111222@1787462085")
+    assert reveal_marker(out) == "igm:111222@1787462085"
+    assert visible_text(out) == "holy degen lfmao 😭"
+
+
+def test_rewriting_is_idempotent_so_a_rerun_is_harmless():
+    """The migration walks every message in every thread. It must be safe to
+    run twice — a message that already carries a hidden marker is left alone."""
+    from igdc.dc.bot import rewritten_content
+    from igdc.dc.markers import hide_marker
+    already = "hey" + hide_marker("igm:m1@1")
+    assert rewritten_content(already, "igm:m1@1") is None
+
+
+def test_a_message_with_no_visible_text_gets_a_placeholder():
+    """Editing a message to contain only zero-width characters leaves a row
+    that looks blank and may be rejected outright."""
+    from igdc.dc.bot import rewritten_content
+    from igdc.dc.inbox import NOTHING_TO_SHOW
+    from igdc.dc.markers import visible_text
+    assert visible_text(rewritten_content("", "igm:m1@1")) == NOTHING_TO_SHOW
+    # ...unless the message carries a file, which is content enough.
+    assert visible_text(rewritten_content("", "igm:m1@1", has_attachments=True)) == ""
+
+
+def test_unmarked_messages_are_never_touched():
+    from igdc.dc.bot import rewritten_content
+    assert rewritten_content("just chatting", "") is None

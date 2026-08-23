@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any, Iterable
 
 import discord
 
+from igdc.dc.inbox import NOTHING_TO_SHOW
 from igdc.dc.markers import (
     decode_message_marker,
     decode_thread_marker,
@@ -77,6 +79,23 @@ def marker_of(message: Any) -> str:
         if footer:
             return footer
     return ""
+
+
+def rewritten_content(content: str, marker: str, has_attachments: bool = False) -> str | None:
+    """The new content for a message whose marker still sits in an embed, or
+    None if there is nothing to do.
+
+    Idempotent by design: the migration walks every message in every thread, so
+    running it twice must be harmless.
+    """
+    if not marker or reveal_marker(content):
+        return None
+    visible = visible_text(content).strip()
+    if not visible and not has_attachments:
+        # Editing a message down to zero-width characters alone leaves a row
+        # that reads as blank.
+        visible = NOTHING_TO_SHOW
+    return visible + hide_marker(marker)
 
 
 class DiscordThreadView:
@@ -159,6 +178,64 @@ class DiscordGateway:
                 wait=True,
             )
         return message.id
+
+    async def migrate_markers(self, pause: float = 0.4) -> tuple[int, int]:
+        """Rewrite every message still carrying its marker in an embed.
+
+        Threads created before markers moved into the content show a grey
+        `igt:`/`igm:` block under every row. Discord is the system of record,
+        so the markers cannot simply be deleted — each one moves into the
+        message content as zero-width characters instead, and the embed goes.
+
+        Returns (messages rewritten, messages skipped). Safe to re-run.
+        """
+        channel = self._channel
+        hooks = {h.id: h for h in await channel.webhooks()}
+        rewritten = skipped = 0
+
+        async def rewrite(message: Any, thread: Any, fallback_text: str | None = None) -> bool:
+            marker = marker_of(message)
+            new = rewritten_content(message.content, marker,
+                                    has_attachments=bool(message.attachments))
+            if new is None:
+                return False
+            if fallback_text is not None and not visible_text(message.content).strip():
+                new = fallback_text + hide_marker(marker)
+            try:
+                if message.webhook_id:
+                    hook = hooks.get(message.webhook_id)
+                    if hook is None:      # a webhook that has since been deleted
+                        return False
+                    await hook.edit_message(message.id, content=new, embeds=[], thread=thread)
+                else:
+                    await message.edit(content=new, embeds=[])
+            except discord.HTTPException as exc:
+                log.warning("could not rewrite message %s: %s", message.id, exc)
+                return False
+            await asyncio.sleep(pause)     # Discord rate-limits edits per channel
+            return True
+
+        threads = list(channel.threads)
+        async for thread in channel.archived_threads(limit=None):
+            threads.append(thread)
+        for thread in threads:
+            try:
+                starter = await channel.fetch_message(thread.id)
+            except discord.NotFound:
+                continue
+            # The starter is the row shown in #instagram itself, so give it the
+            # conversation name rather than a bare marker.
+            if await rewrite(starter, None, fallback_text=f"**{thread.name}**"):
+                rewritten += 1
+            else:
+                skipped += 1
+            async for message in thread.history(limit=None):
+                if await rewrite(message, thread):
+                    rewritten += 1
+                else:
+                    skipped += 1
+            log.info("migrated thread %s (%s)", thread.name, thread.id)
+        return rewritten, skipped
 
     async def list_threads(self) -> list[DiscordThreadView]:
         channel = self._channel

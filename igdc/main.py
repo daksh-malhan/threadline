@@ -86,7 +86,15 @@ def _build_ig(cfg: Config) -> InstagrapiClient:
     return InstagrapiClient(load_session(cfg.session_path, cfg.ig_username), pacer)
 
 
-def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
+async def _migrate(gateway: DiscordGateway) -> None:
+    log.info("rewriting old embed markers into hidden ones — this takes a while")
+    rewritten, skipped = await gateway.migrate_markers()
+    log.info("migration done: %d rewritten, %d already fine or not ours",
+             rewritten, skipped)
+
+
+def run(cfg: Config, selftest: bool = False, poll: bool = True,
+        migrate: bool = False) -> None:
     setup_logging(cfg.log_level, cfg.log_dir)
     store = Store.open(cfg.db_path)
     client = build_client()
@@ -138,6 +146,10 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             log.info("catching up %d threads idle for over an hour", stale)
             await notify(f"Starting up — catching up **{stale}** thread(s) "
                          f"that have been idle for over an hour.")
+        if migrate:
+            await _migrate(gateway)
+            await client.close()
+            return
         if selftest:
             await _selftest(inbox)
             return
@@ -194,7 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"CONFIG ERROR: {exc}", file=sys.stderr)
         return 1
-    run(cfg, selftest="--selftest" in argv, poll="--no-poll" not in argv)
+    run(cfg, selftest="--selftest" in argv, poll="--no-poll" not in argv,
+        migrate="--migrate-markers" in argv)
     return 0
 
 
