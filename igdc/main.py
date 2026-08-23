@@ -99,8 +99,14 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             log.error("instagram session unusable, not polling: %s", exc)
             return
         inbox.ig = ig            # media downloads go through the paced client
+        try:
+            me = ig.me_participant()
+        except Exception as exc:
+            # A missing avatar is cosmetic; do not refuse to run over it.
+            log.warning("could not read own profile (%s); falling back to a name", exc)
+            me = Participant(ig.me_id, cfg.ig_username, "you")
         router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id,
-                        backfill_messages=cfg.backfill_messages)
+                        backfill_messages=cfg.backfill_messages, me=me)
         poller = Poller(
             ig=ig,
             router=router,

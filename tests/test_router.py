@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import pytest
-from igdc.core.models import Message
+from igdc.core.models import Message, Participant
 from igdc.core.router import Router
 from igdc.core.store import Store
 from igdc.ig.fake import FakeIGClient
@@ -50,3 +50,22 @@ async def test_handle_thread_is_idempotent_across_polls(router):
     snap = router.ig.fetch_inbox()[1]
     await router.handle_thread(snap)
     assert await router.handle_thread(snap) == 0
+
+@pytest.mark.asyncio
+async def test_your_own_messages_are_labelled_as_you_not_as_unknown(tmp_path):
+    """Instagram's `thread.users` excludes the logged-in account, so a snapshot
+    has no participant for your own messages. Without an explicit `me`, every
+    message you sent from your phone was posted to Discord as `@unknown` with a
+    default avatar — which is what made two people in a 1:1 thread look like
+    strangers."""
+    store = Store.open(tmp_path / "t.sqlite3")
+    ig = FakeIGClient.from_file("tests/fixtures/inbox.json")
+    me = Participant("100", "owner_handle", "you", avatar_url="https://cdn/me.jpg")
+    router = Router(store=store, inbox=DiscordInbox(FakeGateway(), store), ig=ig,
+                    me_id="100", me=me)
+    snap = ig.fetch_inbox()[1]                       # t1, where message 2 is mine
+    await router.inbox.ensure_thread(snap)
+    await router.handle_thread(snap)
+    usernames = [p[1] for p in router.inbox.gateway.posted]
+    assert usernames[-1] == me.label
+    assert "unknown" not in " ".join(usernames)

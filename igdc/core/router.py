@@ -17,9 +17,14 @@ class Router:
     poller that re-reads the same window on every tick.
     """
 
-    def __init__(self, store, inbox, ig, me_id: str, backfill_messages: int = 25) -> None:
+    def __init__(self, store, inbox, ig, me_id: str, backfill_messages: int = 25,
+                 me: Participant | None = None) -> None:
         self.store, self.inbox, self.ig, self.me_id = store, inbox, ig, me_id
         self.backfill_messages = backfill_messages
+        # Instagram's `thread.users` excludes the logged-in account, so no
+        # snapshot can name the sender of your own messages. Without this they
+        # post to Discord as `@unknown`.
+        self.me = me or Participant(me_id, "you", "you")
         # Which item ids we have mirrored per thread, so a vanished one reads
         # as an unsend rather than as noise.
         self._mirrored: dict[str, set[str]] = {}
@@ -91,6 +96,12 @@ class Router:
             applied += int(bool(ok))
         return applied
 
+    def _sender(self, snap: ThreadSnapshot, msg: Message) -> Participant:
+        if msg.is_from_me or msg.sender_id == self.me_id:
+            return self.me
+        return (snap.participant(msg.sender_id)
+                or Participant(msg.sender_id, "unknown", "unknown"))
+
     async def handle_thread(self, snap: ThreadSnapshot) -> int:
         thread_id, created = await self.inbox.ensure_thread(snap)
         if created:
@@ -100,7 +111,7 @@ class Router:
         for msg in sorted(messages, key=lambda m: m.timestamp):
             if not self.should_forward(msg):
                 continue
-            sender = snap.participant(msg.sender_id) or Participant(msg.sender_id, "unknown", "unknown")
+            sender = self._sender(snap, msg)
             # post_message is what advances mark_seen/set_cursor — dedupe state
             # moves only after Discord has accepted the message, so a crash
             # mid-post re-forwards rather than loses.

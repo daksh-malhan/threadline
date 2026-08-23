@@ -48,6 +48,7 @@ class IGClient(Protocol):
     def send_photo(self, thread_id: str, path: Path) -> str: ...
     def send_video(self, thread_id: str, path: Path) -> str: ...
     def user_id_from_username(self, username: str) -> str: ...
+    def me_participant(self) -> Participant: ...
     def thread_with_users(self, user_ids: list[str]) -> ThreadSnapshot: ...
     def download(self, url: str, dest: Path) -> Path: ...
     @property
@@ -164,6 +165,15 @@ class InstagrapiClient:
         if self._me_id is None:
             self._me_id = _str(self._call(lambda: self._c.user_id))
         return self._me_id
+
+    def me_participant(self) -> Participant:
+        """Who *you* are, as a Participant.
+
+        Instagram omits the logged-in account from `thread.users`, so without
+        this every message you send from your phone mirrors into Discord as an
+        unnamed stranger with a default avatar.
+        """
+        return _participant(self._call(lambda: self._c.user_info(self.me_id)))
 
     def fetch_inbox(self, limit: int = 20) -> list[ThreadSnapshot]:
         threads = self._call(lambda: self._c.direct_threads(amount=limit))

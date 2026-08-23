@@ -39,6 +39,9 @@ class FakeIGClient:
             last_activity=_utc(t["last_activity"]),
         )
 
+    def me_participant(self) -> Participant:
+        return Participant(self.me_id, self._data.get("me_username", "you"), "you")
+
     def fetch_inbox(self, limit: int = 20) -> list[ThreadSnapshot]:
         threads = sorted(self._data["threads"], key=lambda t: t["last_activity"], reverse=True)
         return [self._snapshot(t) for t in threads[:limit]]

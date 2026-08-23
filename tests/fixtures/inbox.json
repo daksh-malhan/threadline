@@ -1,19 +1,61 @@
 {
   "me_id": "100",
   "threads": [
-    {"thread_id": "t1", "title": "Sarah Kaur", "is_group": false, "last_activity": 1756000000,
-     "participants": [
-       {"ig_user_id": "100", "username": "me", "display_name": "Me", "avatar_url": null},
-       {"ig_user_id": "200", "username": "sarah_k", "display_name": "Sarah Kaur", "avatar_url": "https://cdn/a.jpg"}],
-     "messages": [
-       {"item_id": "m1", "sender_id": "200", "timestamp": 1755999000, "text": "hey are you around"},
-       {"item_id": "m2", "sender_id": "100", "timestamp": 1756000000, "text": "yeah whats up"}]},
-    {"thread_id": "t2", "title": "trip planning", "is_group": true, "last_activity": 1756000500,
-     "participants": [
-       {"ig_user_id": "100", "username": "me", "display_name": "Me", "avatar_url": null},
-       {"ig_user_id": "200", "username": "sarah_k", "display_name": "Sarah Kaur", "avatar_url": null},
-       {"ig_user_id": "300", "username": "raj", "display_name": "Raj", "avatar_url": null}],
-     "messages": [
-       {"item_id": "m3", "sender_id": "300", "timestamp": 1756000500, "text": "flights booked"}]}
+    {
+      "thread_id": "t1",
+      "title": "Sarah Kaur",
+      "is_group": false,
+      "last_activity": 1756000000,
+      "participants": [
+        {
+          "ig_user_id": "200",
+          "username": "sarah_k",
+          "display_name": "Sarah Kaur",
+          "avatar_url": "https://cdn/a.jpg"
+        }
+      ],
+      "messages": [
+        {
+          "item_id": "m1",
+          "sender_id": "200",
+          "timestamp": 1755999000,
+          "text": "hey are you around"
+        },
+        {
+          "item_id": "m2",
+          "sender_id": "100",
+          "timestamp": 1756000000,
+          "text": "yeah whats up"
+        }
+      ]
+    },
+    {
+      "thread_id": "t2",
+      "title": "trip planning",
+      "is_group": true,
+      "last_activity": 1756000500,
+      "participants": [
+        {
+          "ig_user_id": "200",
+          "username": "sarah_k",
+          "display_name": "Sarah Kaur",
+          "avatar_url": null
+        },
+        {
+          "ig_user_id": "300",
+          "username": "raj",
+          "display_name": "Raj",
+          "avatar_url": null
+        }
+      ],
+      "messages": [
+        {
+          "item_id": "m3",
+          "sender_id": "300",
+          "timestamp": 1756000500,
+          "text": "flights booked"
+        }
+      ]
+    }
   ]
 }

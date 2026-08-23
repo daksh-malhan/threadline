@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
 import discord
 
-from igdc.dc.markers import decode_message_marker, decode_thread_marker
+from igdc.dc.markers import (
+    decode_message_marker,
+    decode_thread_marker,
+    hide_marker,
+    reveal_marker,
+    visible_text,
+)
 
 log = logging.getLogger(__name__)
 
@@ -14,21 +21,20 @@ WEBHOOK_NAME = "igdc"
 CONTENT_LIMIT = 2000
 ARCHIVE_MINUTES = 10080  # 7 days — the longest Discord allows
 
+# Discord allows 15 webhooks per channel. Each Instagram participant gets their
+# own so that Discord's profile popout — which is keyed by the *webhook* id,
+# not by the per-message username override — resolves to the right person.
+# Past the cap everyone shares the fallback webhook and the popout goes back to
+# being approximate; the message itself is still labelled correctly.
+MAX_IDENTITY_WEBHOOKS = 12
+_UNSAFE_WEBHOOK_NAME = re.compile(r"clyde|discord", re.IGNORECASE)
 
-def _footer_embed(footer: str) -> discord.Embed | None:
-    """Markers ride in an embed footer: invisible enough to read past, durable
-    enough to rebuild the whole mapping from.
 
-    Returns None for an empty footer. An embed whose only field is an empty
-    footer carries nothing, and Discord rejects the whole send with
-    `400 Invalid Form Body` — which is how backfill (deliberately marker-less)
-    silently killed every thread's history on the first live run.
-    """
-    if not footer:
-        return None
-    embed = discord.Embed()
-    embed.set_footer(text=footer)
-    return embed
+def _webhook_name(identity: str) -> str:
+    """Discord rejects webhook names containing `clyde` or `discord`, and caps
+    them at 80 characters."""
+    safe = _UNSAFE_WEBHOOK_NAME.sub("*", identity.strip()) or "unknown"
+    return f"{WEBHOOK_NAME}:{safe}"[:80]
 
 
 def _as_files(paths: Iterable[Any] | None) -> list[discord.File]:
@@ -47,14 +53,34 @@ def _as_files(paths: Iterable[Any] | None) -> list[discord.File]:
     return out
 
 
-def _chunks(content: str) -> list[str]:
-    if len(content) <= CONTENT_LIMIT:
+def _chunks(content: str, reserve: int = 0) -> list[str]:
+    """Split to Discord's content limit, leaving `reserve` characters free on
+    the final chunk for the hidden marker that gets appended to it."""
+    limit = max(1, CONTENT_LIMIT - reserve)
+    if len(content) <= limit:
         return [content]
-    return [content[i:i + CONTENT_LIMIT] for i in range(0, len(content), CONTENT_LIMIT)]
+    return [content[i:i + limit] for i in range(0, len(content), limit)]
+
+
+def marker_of(message: Any) -> str:
+    """The marker carried by a Discord message.
+
+    Reads the hidden zero-width payload first and falls back to an embed
+    footer, because every message posted before markers moved into the content
+    still carries one and Discord is the system of record for those too.
+    """
+    hidden = reveal_marker(getattr(message, "content", "") or "")
+    if hidden:
+        return hidden
+    for embed in getattr(message, "embeds", None) or []:
+        footer = embed.footer.text if embed.footer else None
+        if footer:
+            return footer
+    return ""
 
 
 class DiscordThreadView:
-    """What `list_threads()` hands back: a thread plus the marker footer of its
+    """What `list_threads()` hands back: a thread plus the marker of its
     starter message."""
 
     def __init__(self, id: int, name: str, starter_footer: str) -> None:
@@ -70,7 +96,7 @@ class DiscordGateway:
     def __init__(self, client: discord.Client, inbox_channel_id: int) -> None:
         self._client = client
         self._inbox_channel_id = inbox_channel_id
-        self._webhook: discord.Webhook | None = None
+        self._webhooks: dict[str, discord.Webhook] | None = None
 
     @property
     def _channel(self) -> discord.TextChannel:
@@ -79,39 +105,53 @@ class DiscordGateway:
             raise RuntimeError(f"inbox channel {self._inbox_channel_id} not visible to the bot")
         return channel
 
-    async def _get_webhook(self) -> discord.Webhook:
-        if self._webhook is not None:
-            return self._webhook
-        for hook in await self._channel.webhooks():
-            if hook.name == WEBHOOK_NAME:
-                self._webhook = hook
-                return hook
-        self._webhook = await self._channel.create_webhook(name=WEBHOOK_NAME)
-        return self._webhook
+    async def _load_webhooks(self) -> dict[str, discord.Webhook]:
+        if self._webhooks is None:
+            self._webhooks = {h.name: h for h in await self._channel.webhooks()
+                              if h.name.startswith(WEBHOOK_NAME)}
+        return self._webhooks
+
+    async def _webhook_for(self, identity: str | None) -> discord.Webhook:
+        hooks = await self._load_webhooks()
+        wanted = _webhook_name(identity) if identity else WEBHOOK_NAME
+        if wanted in hooks:
+            return hooks[wanted]
+        if wanted != WEBHOOK_NAME and len(hooks) >= MAX_IDENTITY_WEBHOOKS:
+            log.info("webhook budget spent; %s shares the shared identity", identity)
+            return await self._webhook_for(None)
+        try:
+            hook = await self._channel.create_webhook(name=wanted)
+        except discord.HTTPException as exc:
+            log.warning("could not create webhook %s (%s); using the shared one", wanted, exc)
+            if wanted == WEBHOOK_NAME:
+                raise
+            return await self._webhook_for(None)
+        hooks[wanted] = hook
+        return hook
 
     async def create_thread(self, name: str, footer: str) -> int:
         """The starter message stays in the channel and is the durable record —
-        its embed footer is what `rebuild_mappings()` reads back."""
-        starter = await self._channel.send(embed=_footer_embed(footer))
+        its hidden marker is what `rebuild_mappings()` reads back."""
+        starter = await self._channel.send(f"**{name}**{hide_marker(footer) if footer else ''}")
         thread = await starter.create_thread(name=name, auto_archive_duration=ARCHIVE_MINUTES)
         return thread.id
 
     async def post_webhook(self, thread_id: int, username: str, avatar_url: str | None,
                            content: str, footer: str, files: Iterable[Any] | None = None) -> int:
-        webhook = await self._get_webhook()
+        webhook = await self._webhook_for(username)
         thread = self._client.get_channel(thread_id) or discord.Object(id=thread_id)
-        parts = _chunks(content or "")
+        hidden = hide_marker(footer) if footer else ""
+        parts = _chunks(content or "", reserve=len(hidden))
         message: Any = None
         for index, part in enumerate(parts):
             is_last = index == len(parts) - 1
             message = await webhook.send(
-                content=part,
+                # The marker rides on the LAST chunk so cursor recovery reads
+                # the newest marker, not a mid-message one.
+                content=part + hidden if is_last else part,
                 username=username,
                 avatar_url=avatar_url,
                 thread=thread,
-                # The marker rides on the LAST chunk so cursor recovery reads
-                # the newest footer, not a mid-message one.
-                embed=_footer_embed(footer) if is_last else None,  # None => no embed
                 files=_as_files(files) if is_last else [],
                 wait=True,
             )
@@ -129,8 +169,7 @@ class DiscordGateway:
                 starter = await channel.fetch_message(thread.id)
             except discord.NotFound:
                 continue
-            footer = starter.embeds[0].footer.text if starter.embeds else ""
-            views.append(DiscordThreadView(thread.id, thread.name, footer or ""))
+            views.append(DiscordThreadView(thread.id, thread.name, marker_of(starter)))
         return views
 
     async def _thread(self, thread_id: int):
@@ -142,35 +181,42 @@ class DiscordGateway:
         message = await thread.fetch_message(message_id)
         await message.add_reaction(emoji)
 
-    async def edit_message(self, thread_id: int, message_id: int, content: str) -> None:
-        """Edit, never delete — see `DiscordInbox.mark_unsent`."""
+    async def visible_content(self, thread_id: int, message_id: int) -> str:
+        """What a human sees in that message — marker stripped."""
         thread = await self._thread(thread_id)
         message = await thread.fetch_message(message_id)
-        await message.edit(content=content)
+        return visible_text(message.content)
+
+    async def edit_message(self, thread_id: int, message_id: int, content: str) -> None:
+        """Edit, never delete — see `DiscordInbox.mark_unsent`.
+
+        The hidden marker is re-attached, because an edit replaces the whole
+        content and would otherwise erase the only record of which Instagram
+        message this is.
+        """
+        thread = await self._thread(thread_id)
+        message = await thread.fetch_message(message_id)
+        marker = marker_of(message)
+        await message.edit(content=content + (hide_marker(marker) if marker else ""))
 
     async def history_footers(self, thread_id: int, limit: int = 100) -> list[tuple[int, str]]:
-        """(message_id, marker footer) for the recent window — how a wiped
-        database finds a message again."""
+        """(message_id, marker) for the recent window — how a wiped database
+        finds a message again."""
         thread = await self._thread(thread_id)
         rows: list[tuple[int, str]] = []
         async for message in thread.history(limit=limit):
-            for embed in message.embeds:
-                footer = embed.footer.text if embed.footer else None
-                if footer:
-                    rows.append((message.id, footer))
-                    break
+            marker = marker_of(message)
+            if marker:
+                rows.append((message.id, marker))
         return rows
 
     async def newest_message_footer(self, thread_id: int) -> str | None:
-        thread = self._client.get_channel(thread_id)
-        if thread is None:
-            thread = await self._client.fetch_channel(thread_id)
+        thread = await self._thread(thread_id)
         # 20 rather than 1: ordinary chatter (bot notices) may sit on top.
         async for message in thread.history(limit=20):
-            for embed in message.embeds:
-                footer = embed.footer.text if embed.footer else None
-                if decode_message_marker(footer):
-                    return footer
+            marker = marker_of(message)
+            if decode_message_marker(marker):
+                return marker
         return None
 
 
@@ -180,4 +226,5 @@ def build_client() -> discord.Client:
     return discord.Client(intents=intents)
 
 
-__all__ = ["DiscordGateway", "DiscordThreadView", "build_client", "decode_thread_marker"]
+__all__ = ["DiscordGateway", "DiscordThreadView", "build_client", "decode_thread_marker",
+           "marker_of"]

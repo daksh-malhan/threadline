@@ -39,6 +39,8 @@ class FakeGateway:
         self.reactions.append((thread_id, message_id, emoji))
     async def edit_message(self, thread_id, message_id, content):
         self.contents[message_id] = content
+    async def visible_content(self, thread_id, message_id):
+        return self.contents.get(message_id, "")
     async def history_footers(self, thread_id, limit=100):
         thread = self.threads.get(thread_id)
         return list(thread.messages) if thread else []
@@ -86,3 +88,22 @@ async def test_mapping_rebuilds_from_discord_after_the_database_is_wiped(inbox, 
     wiped = DiscordInbox(gateway=inbox.gateway, store=Store.open(tmp_path / "fresh.sqlite3"))
     assert await wiped.rebuild_mappings() == {"t1": tid}
     assert await wiped.recover_cursor(tid) == ("m1", TS)
+
+@pytest.mark.asyncio
+async def test_a_message_with_nothing_to_show_still_says_something(inbox):
+    """Instagram item types we do not render (link shares, polls, profile
+    cards) carry no text and no attachment. Posting them raw produced blank
+    Discord messages — visible in the live threads as empty rows."""
+    tid, _ = await inbox.ensure_thread(SNAP)
+    await inbox.post_message(tid, Message("m9", "t1", "200", TS), SNAP.participants[0])
+    assert inbox.gateway.posted[-1][2].strip() != ""
+
+@pytest.mark.asyncio
+async def test_unsend_strikes_through_the_text_that_was_there(inbox):
+    """`mark_unsent` has to read the message back from Discord. Reading it from
+    a local cache produced `~~~~ *(unsent)*` — a strikethrough around nothing."""
+    tid, _ = await inbox.ensure_thread(SNAP)
+    await inbox.post_message(tid, Message("m1", "t1", "200", TS, text="oops"),
+                             SNAP.participants[0])
+    assert await inbox.mark_unsent(tid, "m1") is True
+    assert inbox.gateway.contents[inbox.store.discord_message_for("m1")] == "~~oops~~ *(unsent)*"

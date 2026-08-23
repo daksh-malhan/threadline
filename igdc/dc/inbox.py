@@ -29,6 +29,10 @@ _ATTACHMENT_LABEL = {
     "other": "[attachment]",
 }
 
+# Instagram has item types we deliberately do not render. They must still leave
+# a visible row, or the thread shows an empty message from nobody.
+NOTHING_TO_SHOW = "*(unsupported message — open Instagram)*"
+
 
 def _speaker(msg: Message, snap: ThreadSnapshot) -> str:
     if msg.is_from_me:
@@ -42,7 +46,7 @@ def _body(msg: Message) -> str:
         return msg.text
     if msg.attachments:
         return " ".join(_ATTACHMENT_LABEL.get(a.kind, "[attachment]") for a in msg.attachments)
-    return "[no content]"
+    return NOTHING_TO_SHOW
 
 
 def format_backfill(messages: list[Message], snap: ThreadSnapshot) -> list[str]:
@@ -130,6 +134,8 @@ class DiscordInbox:
         footer = encode_message_marker(msg.item_id, msg.timestamp)
         files, fallbacks = self._collect_media(msg)
         content = "\n".join(part for part in [msg.text or "", *fallbacks] if part)
+        if not content and not files:
+            content = _body(msg)
         try:
             message_id = await self.gateway.post_webhook(
                 thread_id=discord_thread_id,
@@ -194,12 +200,12 @@ class DiscordInbox:
         if message_id is None:
             log.info("no discord message for %s; unsend not mirrored", item_id)
             return False
-        current = ""
-        contents = getattr(self.gateway, "contents", None)
-        if contents is not None:
-            current = contents.get(message_id, "")
+        # Read the text back from Discord rather than from any local cache —
+        # the cache holds no message text by design, and Discord is the record.
+        current = await self.gateway.visible_content(discord_thread_id, message_id)
         await self.gateway.edit_message(discord_thread_id, message_id,
-                                        f"~~{current}~~ *(unsent)*")
+                                        f"~~{current}~~ *(unsent)*" if current
+                                        else "*(unsent)*")
         return True
 
     async def rebuild_mappings(self) -> dict[str, int]:
