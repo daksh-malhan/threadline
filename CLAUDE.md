@@ -1,0 +1,133 @@
+# igdc — Instagram → Discord bridge
+
+Forwards Instagram DMs into a private Discord server and sends replies back out.
+Runs locally on the owner's Mac against a **personal** Instagram account.
+
+## Read these, in this order, before touching anything
+
+1. This file.
+2. `docs/superpowers/specs/2026-08-23-instagram-discord-bridge-design.md` — the design and the reasoning behind every constraint.
+3. `docs/superpowers/plans/2026-08-23-instagram-discord-bridge-plan.md` — the implementation plan, divided into sections, with a progress tracker at the top.
+
+## If you were told "build the next section"
+
+1. Open the plan's **§ Progress Tracker**. The next section is the first with an unticked checkbox.
+2. Check its **Prereqs** are ticked. If not, stop and say so.
+3. Read only that section. Work task by task, TDD: failing test → run it → implement → run it → commit.
+4. Run the section's **Verification** block in full. Paste the real output into your report.
+5. Tick the checkbox, fill the Notes cell, commit that with the section's work.
+6. Report what you built, what you verified, and what the next section's author needs to know.
+
+Never tick a box for unverified work. The tracker is the only memory between sessions.
+
+## The build and verification loop
+
+Two nested loops. The inner one is per task, the outer one is per section. Neither is optional, and the outer one is what makes a section safe for the next session to build on.
+
+### Inner loop — one task (minutes)
+
+```
+red ──► run it ──► green ──► run it ──► commit ──► next task
+ │        │          │         │           │
+ write   MUST      minimal   MUST        small,
+ the     fail,     code to   pass,       scoped,
+ failing paste     pass      paste       one task
+ test    output    only it   output      per commit
+```
+
+- **Write the failing test first.** The plan gives you the test body; use it as written unless it is wrong, and say so if it is.
+- **Run it and watch it fail.** A test that has never failed proves nothing. If it passes before you write the implementation, the test is wrong.
+- **Implement the minimum.** Not the version you would build if you owned the whole file — the version that turns this test green.
+- **Run it and watch it pass.** Then run the *whole* suite, not just the new test; regressions are the reason the suite exists.
+- **Commit.** One task, one commit, message in the plan.
+
+### Outer loop — one section (a session)
+
+```
+read spec + section ──► inner loop × N tasks ──► section Verification block
+                                                          │
+                          ┌───────────────────────────────┤
+                          │                               │
+                    all commands pass               anything fails
+                          │                               │
+                  tick tracker + Notes            fix, do NOT tick,
+                  commit the tick                 report what broke
+                          │
+                    report to the human
+```
+
+**The Verification block is a gate, not a formality.** Run every command in it and paste the real output into your report. For live sections that means actually sending yourself a DM and watching what happens — a passing unit suite is not evidence that the bridge works.
+
+Three gates are load-bearing and must not be waved through:
+
+| Gate | Section | What failure means |
+|---|---|---|
+| Delete `igdc.sqlite3`, restart, mapping rebuilds from Discord | §6 | The Discord-as-system-of-record design has failed. Stop; do not start §7. |
+| Messages arrive once, survive a restart, and no chat is marked seen | §7 | Dedupe or cursor handling is wrong. Everything downstream inherits the bug. |
+| A reply sent from Discord does not echo back into the thread | §11 | Echo suppression is broken; the bridge will eventually feed itself. |
+
+### When verification fails
+
+Fix it in the current section — do not defer it into the next one and do not tick the box. If the fix changes an interface other sections depend on, record it in **Deviations** below *and* in the tracker's Notes cell, because the next session reads the plan expecting the original signature.
+
+### When the plan and reality disagree
+
+Implement the smallest thing that works, then write down what diverged and why. Never silently improvise a different design — the plan is the shared memory, and an undocumented deviation is a trap for whoever builds next.
+
+## Non-negotiable constraints
+
+These come from the spec. Breaking one risks the owner's Instagram account, which is the real cost of this project.
+
+- **Never mark anything as seen on Instagram.** No `direct_send_seen`, ever. The owner relies on unread badges to reply from their phone.
+- **Instagram calls are single-flight** — one worker thread, one lock, a jittered gap between calls. Never call `instagrapi` from the asyncio event loop, never concurrently.
+- **Device settings in `session.json` are pinned forever.** Never regenerate them.
+- **Never retry into a challenge, block, or rate limit.** Pause, alert in `#ig-control`, wait for a human.
+- **No fixed polling interval.** Every delay is jittered.
+- **No message text or media is persisted.** SQLite holds ids, mappings and cursors only; media is cached to a temp dir and deleted in a `finally:` block.
+- **Discord is the system of record.** Anything in SQLite must be reconstructible from Discord embeds (`igt:` / `igm:` markers). If a change would break that, it is the wrong change.
+- **Loop guards on outbound are load-bearing**: ignore bot messages, webhook messages, and anyone who is not `OWNER_USER_ID`. Without all three the bridge feeds itself.
+
+## Out of scope — do not build
+
+Message requests inbox · typing indicators · read receipts · outbound emoji reactions · unsend and mark-read commands · multi-account · web UI · local message archive.
+
+If one of these looks necessary, it means an assumption changed. Say so; don't build it.
+
+## Layout
+
+```
+igdc/core/    transport-agnostic: models, store, router, pacing
+igdc/ig/      Instagram side: session, client, poller, challenge (+ fake client)
+igdc/dc/      Discord side: bot, inbox, outbound, control, markers, media
+tests/        mirrors the package; FakeIGClient and FakeGateway make live traffic unnecessary
+```
+
+Instagram's data shapes stop at `igdc/ig/client.py`. Everything past it speaks `igdc.core.models`.
+
+## Working conventions
+
+- Python 3.11+, `uv` for everything: `uv run pytest`, `uv run python -m igdc.main`.
+- Timestamps are always timezone-aware UTC.
+- TDD. Commit at the end of every task, not every section.
+- Sections 0–3, 6 need no Instagram credentials. Do not log in before §4, do not run the poller live before §7.
+- When reality contradicts the plan, implement the smallest thing that works, then record it under **Deviations** below *and* in the tracker's Notes cell.
+
+## Commands
+
+```bash
+uv run pytest -v                             # test suite
+uv run python -m igdc.config                 # validate .env
+uv run python -m igdc.ig.session login       # one-time Instagram login
+uv run python -m igdc.main                   # run the bridge
+```
+
+## Skills to reach for
+
+- **`/find-skills`** (`find-skills:find-skills`) — analyses this repo and surfaces Claude Code skills or plugins from known marketplaces that would help. Run it whenever you hit unfamiliar territory and suspect there is a better tool than improvising: before writing Discord or `instagrapi` glue by hand, when the tests need a fixture pattern you do not know, or when a section's tooling (launchd, webhooks, media handling) is outside what you have used here. Cheap to ask, and it beats reinventing something that already exists.
+- **`/caveman`** (`caveman:caveman`) — ultra-compressed reply mode, roughly 75% fewer tokens with full technical accuracy. Worth switching on for long grinding sections where the conversation is mostly progress reporting. It compresses **what you say**, never what you write: code, tests, commit messages, spec and plan edits, and `CLAUDE.md` stay in full prose. Do not use it for a section's verification report — the human needs to read that clearly.
+- **`/graphify query "<question>"`** — this project already has a knowledge graph in `graphify-out/`. Ask it before grepping when the question is architectural ("what depends on the marker codec?", "why does §11 need §7?"). Rebuild with `/graphify . --update` after a section lands so the graph keeps up with the code.
+- **Superpowers process skills** — `superpowers:test-driven-development` for the inner loop, `superpowers:systematic-debugging` when something fails and the cause is not obvious, `superpowers:verification-before-completion` before claiming a section is done.
+
+## Deviations from the plan
+
+None yet. Append dated entries here as they happen — one line each, with the reason.

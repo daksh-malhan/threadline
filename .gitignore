@@ -1,0 +1,24 @@
+# --- secrets and runtime state (never commit) ---
+.env
+session.json
+
+# --- python ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- runtime artifacts ---
+logs/
+media_cache/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# --- graphify: keep the graph, drop the machine-local state ---
+graphify-out/cache/
+graphify-out/cost.json
+graphify-out/.graphify_*
+
+# --- stray editor artifacts ---
+*.vsix
