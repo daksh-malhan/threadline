@@ -94,7 +94,9 @@ class FakeIGClient:
 
     def thread_with_users(self, user_ids: list[str]) -> ThreadSnapshot:
         for t in self._data["threads"]:
-            if sorted(p["ig_user_id"] for p in t["participants"]) == sorted([*user_ids, self.me_id]):
+            # Participants exclude the logged-in account, exactly as
+            # instagrapi's `thread.users` does.
+            if sorted(p["ig_user_id"] for p in t["participants"]) == sorted(user_ids):
                 return self._snapshot(t)
         raise KeyError(user_ids)
 

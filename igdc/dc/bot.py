@@ -220,11 +220,31 @@ class DiscordGateway:
         return None
 
 
+class DiscordMessageView:
+    """Flattens a discord.py message into the shape `OutboundHandler` expects,
+    so the outbound rules stay transport-agnostic and unit-testable."""
+
+    def __init__(self, message: discord.Message) -> None:
+        self._message = message
+        self.content = message.content
+        self.author_id = message.author.id
+        self.thread_id = message.channel.id
+        self.is_bot = message.author.bot
+        self.webhook_id = message.webhook_id
+        self.attachments = list(message.attachments)
+
+    async def add_reaction(self, emoji: str) -> None:
+        await self._message.add_reaction(emoji)
+
+    async def reply(self, text: str) -> None:
+        await self._message.reply(text)
+
+
 def build_client() -> discord.Client:
     intents = discord.Intents.default()
     intents.message_content = True
     return discord.Client(intents=intents)
 
 
-__all__ = ["DiscordGateway", "DiscordThreadView", "build_client", "decode_thread_marker",
-           "marker_of"]
+__all__ = ["DiscordGateway", "DiscordMessageView", "DiscordThreadView", "build_client",
+           "decode_thread_marker", "marker_of"]

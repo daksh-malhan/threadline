@@ -10,11 +10,12 @@ from dotenv import load_dotenv
 
 from igdc.config import Config, ConfigError, load_config
 from igdc.core.models import Message, Participant, ThreadSnapshot
-from igdc.core.pacing import AdaptiveSchedule, Pacer
+from igdc.core.pacing import AdaptiveSchedule, Pacer, SendCap
 from igdc.core.router import Router
 from igdc.core.store import Store
-from igdc.dc.bot import DiscordGateway, build_client
+from igdc.dc.bot import DiscordGateway, DiscordMessageView, build_client
 from igdc.dc.inbox import DiscordInbox
+from igdc.dc.outbound import OutboundHandler
 from igdc.ig.client import InstagrapiClient
 from igdc.ig.poller import Poller
 from igdc.ig.session import SessionInvalid, SessionMissing, load_session
@@ -73,10 +74,19 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
     store = Store.open(cfg.db_path)
     client = build_client()
     poller_task: asyncio.Task | None = None
+    outbound: OutboundHandler | None = None
+
+    @client.event
+    async def on_message(message) -> None:
+        if outbound is None:
+            return
+        outcome = await outbound.handle(DiscordMessageView(message))
+        if outcome.status != "ignored":
+            log.info("outbound %s: %s", outcome.status, outcome.detail)
 
     @client.event
     async def on_ready() -> None:
-        nonlocal poller_task
+        nonlocal poller_task, outbound
         log.info("connected to discord as %s", client.user)
         gateway = DiscordGateway(client, cfg.inbox_channel_id)
         inbox = DiscordInbox(gateway=gateway, store=store,
@@ -107,6 +117,10 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             me = Participant(ig.me_id, cfg.ig_username, "you")
         router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id,
                         backfill_messages=cfg.backfill_messages, me=me)
+        outbound = OutboundHandler(store=store, ig=ig,
+                                   send_cap=SendCap(per_hour=cfg.sends_per_hour,
+                                                    new_convos_per_day=cfg.new_convos_per_day),
+                                   owner_user_id=cfg.owner_user_id)
         poller = Poller(
             ig=ig,
             router=router,
