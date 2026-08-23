@@ -114,14 +114,21 @@ class DiscordInbox:
             log.info("could not add owner to thread %s: %s", thread_id, exc)
             return False
 
-    async def _leave(self, thread_id: int) -> bool:
-        if self.owner_user_id is None:
-            return False
+    async def _set_archived(self, thread_id: int, archived: bool) -> bool:
+        """Archiving is how a conversation leaves the sidebar.
+
+        Removing the owner from the thread would do it too, but that needs the
+        Manage Threads permission and Discord answers `403 Missing Access`
+        without it. The bot created these threads, so it may always archive
+        them — and posting into an archived thread unarchives it automatically,
+        which is exactly the behaviour wanted when a conversation wakes up.
+        """
         try:
-            await self.gateway.remove_member(thread_id, self.owner_user_id)
+            await self.gateway.set_archived(thread_id, archived)
             return True
         except Exception as exc:
-            log.info("could not remove owner from thread %s: %s", thread_id, exc)
+            log.info("could not %s thread %s: %s",
+                     "archive" if archived else "unarchive", thread_id, exc)
             return False
 
     async def sync_sidebar(self, ordered_thread_ids: list[int]) -> tuple[int, int]:
@@ -138,10 +145,13 @@ class DiscordInbox:
         known = set(ordered_thread_ids) | self._in_sidebar
         joined = left = 0
         for thread_id in keep:
-            if thread_id not in self._in_sidebar and await self._join(thread_id):
-                joined += 1
+            if thread_id in self._in_sidebar:
+                continue
+            await self._join(thread_id)
+            await self._set_archived(thread_id, False)
+            joined += 1
         for thread_id in known - wanted:
-            if await self._leave(thread_id):
+            if await self._set_archived(thread_id, True):
                 left += 1
         self._in_sidebar = wanted
         return joined, left

@@ -280,9 +280,11 @@ class DiscordGateway:
         thread = await self._thread(thread_id)
         await thread.add_user(discord.Object(id=user_id))
 
-    async def remove_member(self, thread_id: int, user_id: int) -> None:
+    async def set_archived(self, thread_id: int, archived: bool) -> None:
+        """Archived threads drop out of the sidebar. Allowed without Manage
+        Threads because this bot created them."""
         thread = await self._thread(thread_id)
-        await thread.remove_user(discord.Object(id=user_id))
+        await thread.edit(archived=archived)
 
     async def add_reaction(self, thread_id: int, message_id: int, emoji: str) -> None:
         thread = await self._thread(thread_id)

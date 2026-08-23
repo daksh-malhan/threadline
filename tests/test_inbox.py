@@ -23,6 +23,7 @@ class FakeGateway:
         self.deleted = set()
         self.reject_emoji = set()
         self.members = set()
+        self.archived = set()
     async def create_thread(self, name, footer):
         tid = next(self._next)
         self.threads[tid] = FakeThread(tid, name, footer)
@@ -45,7 +46,9 @@ class FakeGateway:
     async def add_member(self, thread_id, user_id):
         self.members.add((thread_id, user_id))
     async def remove_member(self, thread_id, user_id):
-        self.members.discard((thread_id, user_id))
+        raise PermissionError("Missing Access")     # what real Discord does without Manage Threads
+    async def set_archived(self, thread_id, archived):
+        (self.archived.add if archived else self.archived.discard)(thread_id)
     async def history_footers(self, thread_id, limit=100):
         thread = self.threads.get(thread_id)
         return list(thread.messages) if thread else []
@@ -143,14 +146,14 @@ async def test_only_the_most_recent_conversations_stay_in_the_sidebar(tmp_path):
     inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42, sidebar_limit=3)
     ordered = [100, 200, 300, 400, 500]
     await inbox.sync_sidebar(ordered)
-    assert {t for t, _ in inbox.gateway.members} == {100, 200, 300}
+    assert inbox.gateway.archived == {400, 500}
 
 @pytest.mark.asyncio
 async def test_the_sidebar_follows_activity_as_it_changes(tmp_path):
     store = Store.open(tmp_path / "t.sqlite3")
     inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42, sidebar_limit=2)
     await inbox.sync_sidebar([100, 200, 300])
-    assert {t for t, _ in inbox.gateway.members} == {100, 200}
+    assert inbox.gateway.archived == {300}
     # 300 gets a message and becomes the most recent
     await inbox.sync_sidebar([300, 100, 200])
-    assert {t for t, _ in inbox.gateway.members} == {300, 100}
+    assert inbox.gateway.archived == {200}
