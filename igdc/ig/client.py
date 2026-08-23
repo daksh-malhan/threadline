@@ -173,7 +173,11 @@ class InstagrapiClient:
         this every message you send from your phone mirrors into Discord as an
         unnamed stranger with a default avatar.
         """
-        return _participant(self._call(lambda: self._c.user_info(self.me_id)))
+        # Resolve the id BEFORE entering `_call`: the single-flight lock is a
+        # plain, non-reentrant Lock, so reading `self.me_id` inside the lambda
+        # deadlocks the worker thread against itself.
+        user_id = self.me_id
+        return _participant(self._call(lambda: self._c.user_info(user_id)))
 
     def fetch_inbox(self, limit: int = 20) -> list[ThreadSnapshot]:
         threads = self._call(lambda: self._c.direct_threads(amount=limit))

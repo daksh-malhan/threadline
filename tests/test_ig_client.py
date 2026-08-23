@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import pytest
 from igdc.ig.fake import FakeIGClient
+from igdc.ig.client import InstagrapiClient
+from igdc.core.pacing import Pacer
 
 FIXTURE = Path(__file__).parent / "fixtures" / "inbox.json"
 
@@ -40,3 +42,28 @@ from igdc.ig.client import IGClient
 
 def test_fake_satisfies_the_protocol():
     assert isinstance(FakeIGClient({"me_id": "1", "threads": []}), IGClient)
+
+
+def test_no_public_method_re_enters_the_single_flight_lock():
+    """`_call` holds a plain `threading.Lock`. Any method that reads another
+    paced property from inside its own `_call` lambda deadlocks the worker
+    thread against itself — which is exactly how `me_participant` hung the
+    bridge on boot. A re-entrant acquire raises here instead of blocking, so
+    the regression fails the suite rather than freezing it."""
+    class NonReentrantLock:
+        def __init__(self): self.held = False
+        def __enter__(self):
+            if self.held:
+                raise AssertionError("single-flight lock acquired re-entrantly")
+            self.held = True
+        def __exit__(self, *exc): self.held = False
+
+    class Stub:
+        user_id = "100"
+        def user_info(self, pk):
+            return type("U", (), {"pk": pk, "username": "owner_handle",
+                                  "full_name": "Owner Name", "profile_pic_url": "https://cdn/me"})()
+
+    client = InstagrapiClient(Stub(), Pacer(min_gap=0.0, sleep=lambda s: None))
+    client._lock = NonReentrantLock()
+    assert client.me_participant().username == "owner_handle"
