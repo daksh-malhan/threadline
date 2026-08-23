@@ -198,3 +198,22 @@ def test_an_expired_disappearing_photo_says_so():
     from igdc.ig.client import _message
     text = _message(_Stub(item_type="raven_media", visual_media={}), "t1", "100").text
     assert "disappearing" in text.lower()
+
+
+def test_share_links_are_stripped_of_tracking_query_strings():
+    """Instagram's permalinks arrive with `?id=...&is_sponsored=false&...`
+    trailing them, which is most of the visible line in Discord."""
+    from igdc.ig.client import _attachments
+    share = type("X", (), {
+        "video_url": "https://www.instagram.com/reel/EXAMPLE2reel/?id=12345&is_sponsored=false",
+        "title": None, "preview_url": None})()
+    got = _attachments(_Stub(item_type="xma_clip", xma_share=share))
+    assert got[0].url == "https://www.instagram.com/reel/EXAMPLE2reel/"
+
+
+def test_non_instagram_links_are_left_exactly_as_they_are():
+    """Only instagram.com permalinks are cleaned — a CDN url needs its query
+    string to fetch at all."""
+    from igdc.ig.client import _clean_share_url
+    cdn = "https://scontent.cdninstagram.com/v/t51.jpg?stp=dst&oh=00_AQE&oe=6A91"
+    assert _clean_share_url(cdn) == cdn

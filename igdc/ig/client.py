@@ -131,6 +131,19 @@ def _dig(obj: Any, *keys: str) -> Any:
     return obj
 
 
+def _clean_share_url(url: str) -> str:
+    """Strip Instagram's tracking query string off a permalink.
+
+    A shared reel arrives as `.../reel/EXAMPLE3reel/?id=...&is_sponsored=false
+    &is_ineligible_for_clips_chaining=false`, which is most of the visible line
+    in Discord. Only instagram.com links are touched — a CDN url needs its
+    query string to fetch at all.
+    """
+    if "instagram.com/" not in url or "cdninstagram" in url:
+        return url
+    return url.split("?", 1)[0]
+
+
 def _first(seq: Any) -> Any:
     if isinstance(seq, (list, tuple)) and seq:
         return seq[0]
@@ -195,7 +208,8 @@ def _attachments(item: Any) -> tuple[Attachment, ...]:
         # never downloaded, and Discord unfurls them into a preview anyway.
         url = _str(_dig(share, "video_url")) or _str(_dig(share, "preview_url"))
         if url:
-            return (Attachment(kind="share", url=url, filename=f"{item_id}.jpg",
+            return (Attachment(kind="share", url=_clean_share_url(url),
+                               filename=f"{item_id}.jpg",
                                caption=_str(_dig(share, "title")) or None),)
 
     if kind == "share":
@@ -204,8 +218,8 @@ def _attachments(item: Any) -> tuple[Attachment, ...]:
         url = _str((entry or {}).get("target_url"))
         if url:
             caption = _str((entry or {}).get("title_text")) or None
-            return (Attachment(kind="share", url=url, filename=f"{item_id}.jpg",
-                               caption=caption),)
+            return (Attachment(kind="share", url=_clean_share_url(url),
+                               filename=f"{item_id}.jpg", caption=caption),)
 
     if kind == "voice":
         # instagrapi hangs the voice payload off `media`, not `voice_media`,

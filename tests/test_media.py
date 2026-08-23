@@ -86,3 +86,24 @@ async def test_oversized_media_posts_a_link_instead_of_a_file(tmp_path):
     await inbox.post_message(tid, msg, SENDER)
     content = gateway.posted[-1][2]
     assert "big one" in content and "https://cdn/big.mp4" in content
+
+
+def test_a_shared_reel_is_posted_as_a_bare_link():
+    """The user asked for just the reel link. A `[shared post]` prefix in front
+    of a 200-character tracking URL is neither a link nor readable."""
+    from igdc.core.models import Attachment
+    from igdc.dc.media import download_for_discord
+    att = Attachment(kind="share", url="https://www.instagram.com/reel/EXAMPLE3reel/",
+                     filename="x.jpg")
+    result = download_for_discord(None, att, cache_dir="unused", limit_bytes=1)
+    assert result.path is None
+    assert result.fallback_text == "https://www.instagram.com/reel/EXAMPLE3reel/"
+
+
+def test_a_shared_post_keeps_its_caption_under_the_link():
+    from igdc.core.models import Attachment
+    from igdc.dc.media import download_for_discord
+    att = Attachment(kind="share", url="https://www.instagram.com/p/ABC/",
+                     filename="x.jpg", caption="look at this")
+    result = download_for_discord(None, att, cache_dir="unused", limit_bytes=1)
+    assert result.fallback_text == "https://www.instagram.com/p/ABC/\nlook at this"

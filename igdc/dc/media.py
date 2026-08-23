@@ -36,8 +36,10 @@ def download_for_discord(ig: Any, attachment: Attachment, cache_dir: Path,
     and Discord unfurls the link anyway.
     """
     if attachment.kind == "share":
-        caption = f" — {attachment.caption}" if attachment.caption else ""
-        return MediaResult(None, f"[shared post] {attachment.url}{caption}")
+        # Just the link. Discord unfurls it, and a label in front of a bare url
+        # is noise — the preview already says what it is.
+        caption = f"\n{attachment.caption}" if attachment.caption else ""
+        return MediaResult(None, f"{attachment.url}{caption}")
     if not attachment.url:
         return MediaResult(None, f"[{attachment.kind}] (no downloadable link)")
 
