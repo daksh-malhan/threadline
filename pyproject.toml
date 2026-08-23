@@ -1,0 +1,31 @@
+[project]
+name = "igdc"
+version = "0.1.0"
+description = "Forwards Instagram DMs into a private Discord server and sends replies back out."
+requires-python = ">=3.11"
+authors = [
+    { name = "threadline contributors", email = "noreply@example.com" }
+]
+dependencies = [
+    "discord-py>=2.3",
+    "httpx>=0.28.1",
+    "instagrapi>=2.18.17",
+    "python-dotenv>=1.2.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.23,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]
