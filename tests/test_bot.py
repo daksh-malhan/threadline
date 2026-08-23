@@ -25,3 +25,20 @@ def test_long_content_is_split_under_the_discord_limit():
     chunks = _chunks("x" * 4500)
     assert len(chunks) == 3
     assert all(len(c) <= 2000 for c in chunks)
+
+
+def test_paths_are_wrapped_as_discord_files(tmp_path):
+    """`_collect_media` hands back Paths; discord.py needs File objects, or the
+    send dies with `'PosixPath' object has no attribute 'to_dict'`."""
+    from igdc.dc.bot import _as_files
+    photo = tmp_path / "x.jpg"
+    photo.write_bytes(b"jpeg-bytes")
+    files = _as_files([photo])
+    assert len(files) == 1
+    assert files[0].filename == "x.jpg"
+
+
+def test_no_media_means_no_files(tmp_path):
+    from igdc.dc.bot import _as_files
+    assert _as_files(None) == []
+    assert _as_files([]) == []

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Iterable
 
 import discord
@@ -28,6 +29,22 @@ def _footer_embed(footer: str) -> discord.Embed | None:
     embed = discord.Embed()
     embed.set_footer(text=footer)
     return embed
+
+
+def _as_files(paths: Iterable[Any] | None) -> list[discord.File]:
+    """`DiscordInbox` deals in filesystem paths; discord.py wants `File`
+    objects. Skipping this conversion fails the send with
+    `'PosixPath' object has no attribute 'to_dict'`."""
+    if not paths:
+        return []
+    out: list[discord.File] = []
+    for item in paths:
+        if isinstance(item, discord.File):
+            out.append(item)
+        else:
+            path = Path(item)
+            out.append(discord.File(path, filename=path.name))
+    return out
 
 
 def _chunks(content: str) -> list[str]:
@@ -95,7 +112,7 @@ class DiscordGateway:
                 # The marker rides on the LAST chunk so cursor recovery reads
                 # the newest footer, not a mid-message one.
                 embed=_footer_embed(footer) if is_last else None,  # None => no embed
-                files=list(files) if (files and is_last) else [],
+                files=_as_files(files) if is_last else [],
                 wait=True,
             )
         return message.id
