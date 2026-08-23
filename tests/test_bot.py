@@ -116,3 +116,26 @@ def test_a_message_with_no_visible_text_gets_a_placeholder():
 def test_unmarked_messages_are_never_touched():
     from igdc.dc.bot import rewritten_content
     assert rewritten_content("just chatting", "") is None
+
+
+def test_migration_also_tidies_old_style_share_lines():
+    """Shares used to post as `[shared post] <url>?id=...&is_sponsored=false`.
+    Re-running the migration brings them up to the current bare-link format."""
+    from igdc.dc.bot import rewritten_content
+    from igdc.dc.markers import hide_marker, visible_text
+    old = "[shared post] https://www.instagram.com/reel/ABC/?id=1&is_sponsored=false" \
+        + hide_marker("igm:m1@1")
+    assert visible_text(rewritten_content(old, "igm:m1@1")) == "https://www.instagram.com/reel/ABC/"
+
+
+def test_an_old_share_caption_moves_to_its_own_line():
+    from igdc.dc.bot import tidy_visible
+    assert tidy_visible("[shared post] https://www.instagram.com/p/A/?x=1 — look at this") \
+        == "https://www.instagram.com/p/A/\nlook at this"
+
+
+def test_a_message_already_in_the_current_format_is_left_alone():
+    from igdc.dc.bot import rewritten_content
+    from igdc.dc.markers import hide_marker
+    current = "https://www.instagram.com/reel/ABC/" + hide_marker("igm:m1@1")
+    assert rewritten_content(current, "igm:m1@1") is None

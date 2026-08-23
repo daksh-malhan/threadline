@@ -66,6 +66,14 @@ class Poller:
             # Recorded only after a successful handle, so a failure retries.
             self._last_activity[snap.thread_id] = snap.last_activity
             handled += 1
+        # After the tick, so a conversation that just moved to the top of the
+        # Instagram inbox moves to the top of the Discord sidebar too.
+        sync = getattr(self.router, "sync_sidebar", None)
+        if sync is not None:
+            try:
+                await sync(snapshots)
+            except Exception as exc:
+                log.warning("sidebar sync failed: %s", exc)
         if handled:
             self._last_change = self._clock()
         self.ticks += 1

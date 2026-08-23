@@ -214,6 +214,6 @@ def test_share_links_are_stripped_of_tracking_query_strings():
 def test_non_instagram_links_are_left_exactly_as_they_are():
     """Only instagram.com permalinks are cleaned — a CDN url needs its query
     string to fetch at all."""
-    from igdc.ig.client import _clean_share_url
+    from igdc.core.models import clean_share_url as _clean_share_url
     cdn = "https://scontent.cdninstagram.com/v/t51.jpg?stp=dst&oh=00_AQE&oe=6A91"
     assert _clean_share_url(cdn) == cdn

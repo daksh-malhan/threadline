@@ -118,6 +118,15 @@ class Router:
         return (snap.participant(msg.sender_id)
                 or Participant(msg.sender_id, "unknown", "unknown"))
 
+    async def sync_sidebar(self, snapshots: list[ThreadSnapshot]) -> None:
+        """Mirror Instagram's own conversation order into the Discord sidebar."""
+        ordered = sorted(snapshots, key=lambda s: s.last_activity, reverse=True)
+        thread_ids = [tid for tid in
+                      (self.store.discord_thread_for(s.thread_id) for s in ordered)
+                      if tid is not None]
+        if thread_ids:
+            await self.inbox.sync_sidebar(thread_ids)
+
     async def handle_thread(self, snap: ThreadSnapshot) -> int:
         thread_id, created = await self.inbox.ensure_thread(snap)
         if created:

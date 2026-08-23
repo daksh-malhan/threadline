@@ -8,6 +8,7 @@ from typing import Any, Iterable
 
 import discord
 
+from igdc.core.models import clean_share_url
 from igdc.dc.inbox import NOTHING_TO_SHOW
 from igdc.dc.markers import (
     decode_message_marker,
@@ -81,21 +82,38 @@ def marker_of(message: Any) -> str:
     return ""
 
 
-def rewritten_content(content: str, marker: str, has_attachments: bool = False) -> str | None:
-    """The new content for a message whose marker still sits in an embed, or
-    None if there is nothing to do.
+SHARE_PREFIX = "[shared post] "
 
-    Idempotent by design: the migration walks every message in every thread, so
-    running it twice must be harmless.
+
+def tidy_visible(text: str) -> str:
+    """Bring an older message's visible text up to the current format.
+
+    Shares used to post as `[shared post] <url with tracking query>`; they are
+    now a bare permalink with the caption on the line below.
     """
-    if not marker or reveal_marker(content):
-        return None
-    visible = visible_text(content).strip()
+    if not text.startswith(SHARE_PREFIX):
+        return text
+    url, _, caption = text[len(SHARE_PREFIX):].strip().partition(" ")
+    url = clean_share_url(url)
+    caption = caption.strip().lstrip("—").strip()
+    return f"{url}\n{caption}" if caption else url
+
+
+def rewritten_content(content: str, marker: str, has_attachments: bool = False) -> str | None:
+    """What this message should say now, or None if it already says it.
+
+    Handles both halves of the migration: moving a marker out of an embed, and
+    reformatting text written in an older style. Idempotent by construction —
+    it compares the desired content against the current content — so the
+    migration can be re-run safely and picks up later format changes too.
+    """
+    visible = tidy_visible(visible_text(content).strip())
     if not visible and not has_attachments:
         # Editing a message down to zero-width characters alone leaves a row
         # that reads as blank.
         visible = NOTHING_TO_SHOW
-    return visible + hide_marker(marker)
+    new = visible + (hide_marker(marker) if marker else "")
+    return None if new == content else new
 
 
 class DiscordThreadView:
@@ -261,6 +279,10 @@ class DiscordGateway:
         Harmless if they are already a member."""
         thread = await self._thread(thread_id)
         await thread.add_user(discord.Object(id=user_id))
+
+    async def remove_member(self, thread_id: int, user_id: int) -> None:
+        thread = await self._thread(thread_id)
+        await thread.remove_user(discord.Object(id=user_id))
 
     async def add_reaction(self, thread_id: int, message_id: int, emoji: str) -> None:
         thread = await self._thread(thread_id)

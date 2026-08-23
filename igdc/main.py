@@ -137,11 +137,17 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True,
         inbox = DiscordInbox(gateway=gateway, store=store,
                              media_cache_dir=cfg.media_cache_dir,
                              attachment_limit_bytes=cfg.attachment_limit_bytes,
-                             owner_user_id=cfg.owner_user_id)
+                             owner_user_id=cfg.owner_user_id,
+                             sidebar_limit=cfg.sidebar_threads)
         mappings = await inbox.rebuild_mappings()
         log.info("rebuilt %d mappings from discord", len(mappings))
-        joined = await inbox.join_threads(mappings)
-        log.info("owner is a member of %d threads (sidebar listing)", joined)
+        # Newest cursor first, so the sidebar is right before the first poll.
+        by_recency = sorted(
+            mappings.items(),
+            key=lambda kv: store.get_cursor(kv[0]) or datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True)
+        joined, left = await inbox.sync_sidebar([tid for _, tid in by_recency])
+        log.info("sidebar: %d conversations shown, %d hidden", joined, left)
         seeded = await _seed_cursors(inbox, mappings)
         log.info("seeded %d cursors from discord markers", seeded)
         stale = _stale_threads(store, mappings)

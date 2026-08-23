@@ -44,6 +44,8 @@ class FakeGateway:
         return self.contents.get(message_id, "")
     async def add_member(self, thread_id, user_id):
         self.members.add((thread_id, user_id))
+    async def remove_member(self, thread_id, user_id):
+        self.members.discard((thread_id, user_id))
     async def history_footers(self, thread_id, limit=100):
         thread = self.threads.get(thread_id)
         return list(thread.messages) if thread else []
@@ -122,12 +124,33 @@ async def test_the_owner_is_added_to_every_thread_so_it_shows_in_the_sidebar(tmp
     assert created and (tid, 42) in inbox.gateway.members
 
 @pytest.mark.asyncio
-async def test_existing_threads_are_joined_on_startup(tmp_path):
+async def test_boot_puts_the_recent_conversations_in_the_sidebar(tmp_path):
     """Threads created before this existed, and threads the owner has left,
     both need picking up on boot."""
     store = Store.open(tmp_path / "t.sqlite3")
     inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42)
     tid, _ = await inbox.ensure_thread(SNAP)
     inbox.gateway.members.clear()
-    assert await inbox.join_threads({SNAP.thread_id: tid}) == 1
+    inbox._in_sidebar.clear()
+    assert await inbox.sync_sidebar([tid]) == (1, 0)
     assert (tid, 42) in inbox.gateway.members
+
+@pytest.mark.asyncio
+async def test_only_the_most_recent_conversations_stay_in_the_sidebar(tmp_path):
+    """Sixteen threads in the sidebar is a wall. The owner stays a member of
+    only the most recently active few; Discord orders those by recency itself."""
+    store = Store.open(tmp_path / "t.sqlite3")
+    inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42, sidebar_limit=3)
+    ordered = [100, 200, 300, 400, 500]
+    await inbox.sync_sidebar(ordered)
+    assert {t for t, _ in inbox.gateway.members} == {100, 200, 300}
+
+@pytest.mark.asyncio
+async def test_the_sidebar_follows_activity_as_it_changes(tmp_path):
+    store = Store.open(tmp_path / "t.sqlite3")
+    inbox = DiscordInbox(FakeGateway(), store, owner_user_id=42, sidebar_limit=2)
+    await inbox.sync_sidebar([100, 200, 300])
+    assert {t for t, _ in inbox.gateway.members} == {100, 200}
+    # 300 gets a message and becomes the most recent
+    await inbox.sync_sidebar([300, 100, 200])
+    assert {t for t, _ in inbox.gateway.members} == {300, 100}

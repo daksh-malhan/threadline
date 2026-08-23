@@ -79,11 +79,13 @@ class DiscordInbox:
     def __init__(self, gateway: Any, store: Store, ig: Any = None,
                  media_cache_dir: Path | str = "media_cache",
                  attachment_limit_bytes: int = 8 * 1024 * 1024,
-                 owner_user_id: int | None = None) -> None:
+                 owner_user_id: int | None = None, sidebar_limit: int = 5) -> None:
         self.gateway = gateway
         self.store = store
         self.ig = ig
         self.owner_user_id = owner_user_id
+        self.sidebar_limit = sidebar_limit
+        self._in_sidebar: set[int] = set()
         self.media_cache_dir = Path(media_cache_dir)
         self.attachment_limit_bytes = attachment_limit_bytes
 
@@ -112,11 +114,37 @@ class DiscordInbox:
             log.info("could not add owner to thread %s: %s", thread_id, exc)
             return False
 
-    async def join_threads(self, mappings: dict[str, int]) -> int:
-        joined = 0
-        for thread_id in mappings.values():
-            joined += int(await self._join(thread_id))
-        return joined
+    async def _leave(self, thread_id: int) -> bool:
+        if self.owner_user_id is None:
+            return False
+        try:
+            await self.gateway.remove_member(thread_id, self.owner_user_id)
+            return True
+        except Exception as exc:
+            log.info("could not remove owner from thread %s: %s", thread_id, exc)
+            return False
+
+    async def sync_sidebar(self, ordered_thread_ids: list[int]) -> tuple[int, int]:
+        """Keep the owner in only the most recently active conversations.
+
+        Discord lists a thread in the sidebar for its members, and orders those
+        by recency itself, so membership is the whole mechanism. The argument
+        is newest-first. Returns (joined, left).
+        """
+        if self.owner_user_id is None:
+            return 0, 0
+        keep = list(dict.fromkeys(ordered_thread_ids))[:self.sidebar_limit]
+        wanted = set(keep)
+        known = set(ordered_thread_ids) | self._in_sidebar
+        joined = left = 0
+        for thread_id in keep:
+            if thread_id not in self._in_sidebar and await self._join(thread_id):
+                joined += 1
+        for thread_id in known - wanted:
+            if await self._leave(thread_id):
+                left += 1
+        self._in_sidebar = wanted
+        return joined, left
 
     async def post_backfill(self, discord_thread_id: int, messages: list[Message],
                             snap: ThreadSnapshot) -> None:

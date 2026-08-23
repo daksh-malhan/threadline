@@ -4,7 +4,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
-from igdc.core.models import Attachment, AttachmentKind, Message, Participant, ThreadSnapshot
+from igdc.core.models import (
+    Attachment, AttachmentKind, Message, Participant, ThreadSnapshot, clean_share_url,
+)
+
+_clean_share_url = clean_share_url    # the ig-side name this module already uses
 from igdc.core.pacing import Pacer
 
 log = logging.getLogger(__name__)
@@ -129,19 +133,6 @@ def _dig(obj: Any, *keys: str) -> Any:
             return None
         obj = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
     return obj
-
-
-def _clean_share_url(url: str) -> str:
-    """Strip Instagram's tracking query string off a permalink.
-
-    A shared reel arrives as `.../reel/EXAMPLE3reel/?id=...&is_sponsored=false
-    &is_ineligible_for_clips_chaining=false`, which is most of the visible line
-    in Discord. Only instagram.com links are touched — a CDN url needs its
-    query string to fetch at all.
-    """
-    if "instagram.com/" not in url or "cdninstagram" in url:
-        return url
-    return url.split("?", 1)[0]
 
 
 def _first(seq: Any) -> Any:

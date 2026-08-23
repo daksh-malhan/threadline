@@ -22,6 +22,19 @@ class Participant:
         return f"@{self.username}"
 
 
+def clean_share_url(url: str) -> str:
+    """Strip Instagram's tracking query string off a permalink.
+
+    A shared reel arrives as `.../reel/EXAMPLE3reel/?id=...&is_sponsored=false
+    &is_ineligible_for_clips_chaining=false`, which is most of the visible line
+    in Discord. Only instagram.com links are touched — a CDN url needs its
+    query string to fetch at all.
+    """
+    if "instagram.com/" not in url or "cdninstagram" in url:
+        return url
+    return url.split("?", 1)[0]
+
+
 @dataclass(frozen=True)
 class Attachment:
     kind: AttachmentKind

@@ -23,6 +23,7 @@ class Config:
     active_window_seconds: float
     min_call_gap_seconds: float
     inbox_thread_limit: int
+    sidebar_threads: int
     backfill_messages: int
     catchup_cap_per_thread: int
     attachment_limit_bytes: int
@@ -73,6 +74,7 @@ def load_config(env: Mapping[str, str]) -> Config:
         active_window_seconds=_float(env, "ACTIVE_WINDOW_SECONDS", 300.0),
         min_call_gap_seconds=_float(env, "MIN_CALL_GAP_SECONDS", 1.2),
         inbox_thread_limit=_int(env, "INBOX_THREAD_LIMIT", 20),
+        sidebar_threads=_int(env, "SIDEBAR_THREADS", 5),
         backfill_messages=_int(env, "BACKFILL_MESSAGES", 25),
         catchup_cap_per_thread=_int(env, "CATCHUP_CAP_PER_THREAD", 50),
         attachment_limit_bytes=_int(env, "DISCORD_ATTACHMENT_LIMIT_MB", 8) * 1024 * 1024,
