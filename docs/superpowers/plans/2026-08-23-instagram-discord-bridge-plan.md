@@ -47,10 +47,10 @@ This plan is divided into **sections**. Each section is one session's work: it h
 | 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | Code + 3 unit tests done and committed (`d7bc4f1`); Steps 1–4, 6 ticked. **Step 5 (real login) NOT done** — needs the human at the password/2FA prompt, and `.env` still holds a placeholder `IG_USERNAME`. No `session.json` exists. Do not tick until `uv run python -m igdc.ig.session login` has run and the reload check passes. |
 | 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | Code + 6 unit tests done and committed (`f68286f`); Steps 1–7, 9 ticked. Both static invariant greps print nothing. **Step 8 (live read-only smoke) NOT done** — blocked on §4's session. `_translate` matches on exception *class name*, so instagrapi moving its exception module cannot break §14. |
 | 6 | Discord bot, threads, rebuild-from-Discord | 0, 1, 2 | no | [ ] | Code + 4 unit tests done and committed (`06995ca`); Steps 1–6, 8 ticked. **Step 7 and the live rebuild gate NOT done** — `.env` holds placeholder Discord token/ids and the bot application has not been created. `main.py --selftest` is implemented and ready. The delete-the-DB rebuild gate is load-bearing: §7 must not start until it passes. |
-| 7 | Inbound text pipeline (poller + router) | 2, 3, 5, 6 | **yes** | [ ] | |
-| 8 | Backfill on thread creation | 7 | yes | [ ] | |
-| 9 | Inbound media | 7 | yes | [ ] | |
-| 10 | Reactions + unsends | 7 | yes | [ ] | |
+| 7 | Inbound text pipeline (poller + router) | 2, 3, 5, 6 | **yes** | [ ] | Code + 9 unit tests done and committed (`4de98a4`); Steps 1–9 ticked. **The 7-point live milestone gate has NOT been run** — no credentials, and §5/§6 are themselves unticked. `main.py` takes `--no-poll` for Discord-only runs. `test_handle_thread_forwards_in_chronological_order` now creates the thread first, because §8 makes a *newly created* thread backfill rather than forward. |
+| 8 | Backfill on thread creation | 7 | yes | [ ] | Code + 6 unit tests done and committed (`014aded`); Steps 1–6 ticked, live check NOT run. **`DiscordInbox.ensure_thread` now returns `tuple[int, bool]`** — §9–§13 must unpack it. Backfill covers every message *except the newest*: the newest is what created the thread and still forwards live below the history, exactly as §8's verification describes. |
+| 9 | Inbound media | 7 | yes | [ ] | Code + 7 unit tests done and committed (`ef74556`); Steps 1–6 ticked, live check NOT run. `DiscordInbox` gained `ig`, `media_cache_dir`, `attachment_limit_bytes` ctor args. Cache deletion is in a `finally:` and is covered by a test that makes the Discord post throw. The plan's `assert IG.downloads == []` was wrong — `IG` is module-level and an earlier test downloads through it. |
+| 10 | Reactions + unsends | 7 | yes | [ ] | Code + 8 unit tests done and committed (`fd78fe2`); Steps 1–5 ticked, live check NOT run. `fetch_events` returns **raw reaction rows**, not events — the seen/unsent diff needs the `Store`, so it lives in `Router.detect_events`. New `reactions(item_id, fingerprint)` table holds `actor_id:emoji` pairs only. Reactions only land on *forwarded* messages; backfilled context has no Discord message to react to. |
 | 11 | Outbound text + echo suppression | 7 | **yes** | [ ] | |
 | 12 | Outbound media | 11 | yes | [ ] | |
 | 13 | `/dm` command + caps | 11 | **yes** | [ ] | |
@@ -1650,7 +1650,7 @@ Paste the log line and the sqlite output into the session report. If the rebuild
 - Consumes: `IGClient`, `DiscordInbox`, `Store`, `AdaptiveSchedule`.
 - Produces: `Router(store, inbox, ig, me_id)` with `should_forward(msg) -> bool` and `async handle_thread(snap) -> int` (returns count forwarded); `Poller(ig, router, schedule, on_error)` with `async tick() -> int` and `async run()`.
 
-- [ ] **Step 1: Write the failing router test**
+- [x] **Step 1: Write the failing router test**
 
 ```python
 # tests/test_router.py
@@ -1705,11 +1705,11 @@ async def test_handle_thread_is_idempotent_across_polls(router):
     assert await router.handle_thread(snap) == 0
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_router.py -v` → `ModuleNotFoundError: igdc.core.router`
 
-- [ ] **Step 3: Implement `igdc/core/router.py`**
+- [x] **Step 3: Implement `igdc/core/router.py`**
 
 ```python
 class Router:
@@ -1741,9 +1741,9 @@ class Router:
 
 Note: `post_message` is what calls `mark_seen` and `set_cursor` — dedupe state advances only after Discord has actually accepted the message, so a crash mid-post re-forwards rather than loses.
 
-- [ ] **Step 4: Run the tests and confirm they pass** → 7 passed
+- [x] **Step 4: Run the tests and confirm they pass** → 7 passed
 
-- [ ] **Step 5: Write the failing poller test**
+- [x] **Step 5: Write the failing poller test**
 
 ```python
 # tests/test_poller.py
@@ -1781,17 +1781,17 @@ async def test_errors_in_one_thread_do_not_abort_the_tick():
     assert poller.router.handled == ["t1"]
 ```
 
-- [ ] **Step 6: Implement `igdc/ig/poller.py`**
+- [x] **Step 6: Implement `igdc/ig/poller.py`**
 
 `Poller` keeps `self._last_activity: dict[str, datetime]`. `tick()` fetches the inbox, compares each snapshot's `last_activity` against the remembered value, calls `router.handle_thread` for advanced threads, records the new value **after** a successful handle, catches and logs per-thread exceptions, and returns the number of threads handled. `run()` loops `tick()` with `AdaptiveSchedule` delays (wired properly in §15).
 
-- [ ] **Step 7: Run the tests and confirm they pass** → 2 passed
+- [x] **Step 7: Run the tests and confirm they pass** → 2 passed
 
-- [ ] **Step 8: Wire it into `igdc/main.py`**
+- [x] **Step 8: Wire it into `igdc/main.py`**
 
 On `on_ready`: rebuild mappings from Discord, seed cursors via `recover_cursor` for any thread with no cached cursor, construct the real `InstagrapiClient`, `Router`, `Poller`, and start `poller.run()` as a background task.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add -A && git commit -m "feat: inbound text pipeline — poller, router, dedupe"
@@ -1826,7 +1826,7 @@ All seven must pass. Paste the outcome of each into the session report.
 **Interfaces:**
 - Produces: `DiscordInbox.post_backfill(discord_thread_id: int, messages: list[Message], snap: ThreadSnapshot) -> None`; `format_backfill(messages, snap) -> list[str]` (pure, in `igdc/dc/inbox.py`).
 
-- [ ] **Step 1: Write the failing formatter test**
+- [x] **Step 1: Write the failing formatter test**
 
 ```python
 # tests/test_backfill.py
@@ -1861,13 +1861,13 @@ def test_empty_history_produces_no_chunks():
     assert format_backfill([], SNAP) == []
 ```
 
-- [ ] **Step 2: Run it and confirm it fails** → `ImportError: cannot import name 'format_backfill'`
+- [x] **Step 2: Run it and confirm it fails** → `ImportError: cannot import name 'format_backfill'`
 
-- [ ] **Step 3: Implement `format_backfill`**
+- [x] **Step 3: Implement `format_backfill`**
 
 Header line `*— earlier messages —*`, then one `> **name:** text` line per message oldest-first, `you` for own messages, `[photo]`/`[video]`/`[voice note]`/`[shared post]` in place of missing text. Accumulate into chunks of ≤1900 characters.
 
-- [ ] **Step 4: Implement `post_backfill` and call it from `ensure_thread`**
+- [x] **Step 4: Implement `post_backfill` and call it from `ensure_thread`**
 
 `post_backfill` posts each chunk through the gateway **as the bot, not as a person's webhook identity** (context is narration, not speech), with no `igm:` marker — backfilled messages must not be treated as forwarded, or the cursor would jump past unforwarded messages.
 
@@ -1875,9 +1875,9 @@ In `Router.handle_thread`, when `ensure_thread` reports that it just created the
 
 Change `ensure_thread` to return `tuple[int, bool]` (`thread_id`, `created`) and update §6's callers and tests accordingly. **Record this signature change in the tracker's Notes cell — §9–§13 read this plan expecting it.**
 
-- [ ] **Step 5: Run all tests** → green
+- [x] **Step 5: Run all tests** → green
 
-- [ ] **Step 6: Commit** — `git commit -m "feat: backfill recent history when a thread is created"`
+- [x] **Step 6: Commit** — `git commit -m "feat: backfill recent history when a thread is created"`
 
 **Verification (must pass before ticking §8):**
 
@@ -1899,7 +1899,7 @@ Live: have someone with an existing conversation (one you have *not* yet got a D
 **Interfaces:**
 - Produces: `download_for_discord(ig, attachment, cache_dir, limit_bytes) -> MediaResult`, where `MediaResult` is a frozen dataclass `(path: Path | None, fallback_text: str | None)`. Exactly one of the two is set.
 
-- [ ] **Step 1: Write the failing media test**
+- [x] **Step 1: Write the failing media test**
 
 ```python
 # tests/test_media.py
@@ -1935,19 +1935,19 @@ def test_attachment_with_no_url_degrades_gracefully(tmp_path):
     assert result.path is None and result.fallback_text
 ```
 
-- [ ] **Step 2: Run it and confirm it fails** → `ModuleNotFoundError: igdc.dc.media`
+- [x] **Step 2: Run it and confirm it fails** → `ModuleNotFoundError: igdc.dc.media`
 
-- [ ] **Step 3: Implement `igdc/dc/media.py`**
+- [x] **Step 3: Implement `igdc/dc/media.py`**
 
 `share` and url-less attachments short-circuit to text. Otherwise download to `cache_dir`, stat it, and if it exceeds `limit_bytes`, delete the file and return the link with the wording *"(Instagram's link will expire in a few hours)"*.
 
-- [ ] **Step 4: Wire into `post_message`**
+- [x] **Step 4: Wire into `post_message`**
 
 Attachments become Discord `files=` on the webhook send; fallbacks are appended to the content. **Delete every cached file in a `finally:` block** — the no-local-archive constraint is not optional. Voice notes upload as `.m4a`.
 
-- [ ] **Step 5: Implement `InstagrapiClient.download`** using `httpx` with a timeout, streaming to disk.
+- [x] **Step 5: Implement `InstagrapiClient.download`** using `httpx` with a timeout, streaming to disk.
 
-- [ ] **Step 6: Run all tests, then commit** — `git commit -m "feat: inbound media as discord attachments"`
+- [x] **Step 6: Run all tests, then commit** — `git commit -m "feat: inbound media as discord attachments"`
 
 **Verification (must pass before ticking §9):**
 
@@ -1970,7 +1970,7 @@ Live: receive a photo, a video, a voice note, and a shared reel. All four render
 **Interfaces:**
 - Produces: `IGClient.fetch_events(thread_id, since) -> list[ReactionEvent | UnsendEvent]`; `DiscordInbox.apply_reaction(discord_thread_id, item_id, emoji) -> bool`; `DiscordInbox.mark_unsent(discord_thread_id, item_id) -> bool`. Both return `False` when the target message cannot be located.
 
-- [ ] **Step 1: Write the failing event test**
+- [x] **Step 1: Write the failing event test**
 
 ```python
 # tests/test_events.py
@@ -2011,17 +2011,17 @@ async def test_unsupported_emoji_falls_back_to_a_note(tmp_path):
 
 Extend `FakeGateway` in `tests/test_inbox.py` with `reactions`, `contents`, `deleted`, `reject_emoji`, `add_reaction()`, `edit_message()`.
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
-- [ ] **Step 3: Implement `apply_reaction` / `mark_unsent`**
+- [x] **Step 3: Implement `apply_reaction` / `mark_unsent`**
 
 Look up `store.discord_message_for(item_id)`; if absent, scan the thread's recent history for the `igm:` marker (Discord as system of record) and cache the result; if still absent, return `False`. `apply_reaction` catches Discord's invalid-emoji error and posts an italic `*sarah_k reacted 🫥*` line instead. `mark_unsent` edits, never deletes.
 
-- [ ] **Step 4: Implement `fetch_events` and call it from the poller**
+- [x] **Step 4: Implement `fetch_events` and call it from the poller**
 
 Instagram surfaces reactions in the thread item payload (`item.reactions.likes` / emoji reactions) and unsends as items disappearing from a re-fetch. Implement `fetch_events` by comparing the freshly fetched window of messages against `store` state: an `item_id` that was seen but is now missing from a window that still contains its neighbours is an unsend; a reaction present on an item whose recorded reaction set differs is a reaction event. Store the reaction fingerprint in a new `reactions(item_id, fingerprint)` table in `Store` — still no message text.
 
-- [ ] **Step 5: Run all tests, then commit** — `git commit -m "feat: mirror reactions and unsends"`
+- [x] **Step 5: Run all tests, then commit** — `git commit -m "feat: mirror reactions and unsends"`
 
 **Verification (must pass before ticking §10):**
 
