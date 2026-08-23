@@ -106,6 +106,7 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             router=router,
             schedule=AdaptiveSchedule(active=cfg.poll_active, idle=cfg.poll_idle,
                                       active_window=cfg.active_window_seconds),
+            inbox_limit=cfg.inbox_thread_limit,
         )
         poller_task = asyncio.create_task(poller.run(), name="ig-poller")
         log.info("poller started")

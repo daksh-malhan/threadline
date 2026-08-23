@@ -14,9 +14,17 @@ CONTENT_LIMIT = 2000
 ARCHIVE_MINUTES = 10080  # 7 days — the longest Discord allows
 
 
-def _footer_embed(footer: str) -> discord.Embed:
+def _footer_embed(footer: str) -> discord.Embed | None:
     """Markers ride in an embed footer: invisible enough to read past, durable
-    enough to rebuild the whole mapping from."""
+    enough to rebuild the whole mapping from.
+
+    Returns None for an empty footer. An embed whose only field is an empty
+    footer carries nothing, and Discord rejects the whole send with
+    `400 Invalid Form Body` — which is how backfill (deliberately marker-less)
+    silently killed every thread's history on the first live run.
+    """
+    if not footer:
+        return None
     embed = discord.Embed()
     embed.set_footer(text=footer)
     return embed
@@ -86,7 +94,7 @@ class DiscordGateway:
                 thread=thread,
                 # The marker rides on the LAST chunk so cursor recovery reads
                 # the newest footer, not a mid-message one.
-                embed=_footer_embed(footer) if is_last else None,
+                embed=_footer_embed(footer) if is_last else None,  # None => no embed
                 files=list(files) if (files and is_last) else [],
                 wait=True,
             )
