@@ -77,3 +77,9 @@ def test_no_media_means_no_files(tmp_path):
     from igdc.dc.bot import _as_files
     assert _as_files(None) == []
     assert _as_files([]) == []
+
+
+def test_the_bridges_own_notices_do_not_burn_an_identity_slot():
+    """Backfill and notices post as `igdc`. Giving them a dedicated webhook
+    would spend one of the twelve slots meant for real people."""
+    assert _webhook_name("sarah_k") != "igdc"

@@ -113,7 +113,10 @@ class DiscordGateway:
 
     async def _webhook_for(self, identity: str | None) -> discord.Webhook:
         hooks = await self._load_webhooks()
-        wanted = _webhook_name(identity) if identity else WEBHOOK_NAME
+        # The bridge's own notices post as "igdc" and share the fallback
+        # webhook rather than burning an identity slot on themselves.
+        wanted = (_webhook_name(identity)
+                  if identity and identity != WEBHOOK_NAME else WEBHOOK_NAME)
         if wanted in hooks:
             return hooks[wanted]
         if wanted != WEBHOOK_NAME and len(hooks) >= MAX_IDENTITY_WEBHOOKS:
