@@ -3,6 +3,12 @@
 Forwards Instagram DMs into a private Discord server and sends replies back out.
 Runs locally on the owner's Mac against a **personal** Instagram account.
 
+## At the start of every session
+
+Invoke the Skill tool with `skill: "caveman:caveman"` before doing anything else. Default reply mode for this project is caveman — roughly 75% fewer tokens, full technical accuracy. This is a standing instruction; the human does not need to ask for it each session.
+
+It compresses **what you say**, never what you write. Code, tests, commit messages, spec and plan edits, and `CLAUDE.md` itself stay in full prose. **Section verification reports stay in full prose too** — that report is the evidence a section is safe to build on, and the human has to be able to read it.
+
 ## Read these, in this order, before touching anything
 
 1. This file.
@@ -124,7 +130,7 @@ uv run python -m igdc.main                   # run the bridge
 ## Skills to reach for
 
 - **`/find-skills`** (`find-skills:find-skills`) — analyses this repo and surfaces Claude Code skills or plugins from known marketplaces that would help. Run it whenever you hit unfamiliar territory and suspect there is a better tool than improvising: before writing Discord or `instagrapi` glue by hand, when the tests need a fixture pattern you do not know, or when a section's tooling (launchd, webhooks, media handling) is outside what you have used here. Cheap to ask, and it beats reinventing something that already exists.
-- **`/caveman`** (`caveman:caveman`) — ultra-compressed reply mode, roughly 75% fewer tokens with full technical accuracy. Worth switching on for long grinding sections where the conversation is mostly progress reporting. It compresses **what you say**, never what you write: code, tests, commit messages, spec and plan edits, and `CLAUDE.md` stay in full prose. Do not use it for a section's verification report — the human needs to read that clearly.
+- **`/caveman`** (`caveman:caveman`) — ultra-compressed reply mode, roughly 75% fewer tokens with full technical accuracy. **Activated at the start of every session — see § At the start of every session.** It compresses **what you say**, never what you write: code, tests, commit messages, spec and plan edits, and `CLAUDE.md` stay in full prose. Do not use it for a section's verification report — the human needs to read that clearly.
 - **`/graphify query "<question>"`** — this project already has a knowledge graph in `graphify-out/`. Ask it before grepping when the question is architectural ("what depends on the marker codec?", "why does §11 need §7?"). Rebuild with `/graphify . --update` after a section lands so the graph keeps up with the code.
 - **Superpowers process skills** — `superpowers:test-driven-development` for the inner loop, `superpowers:systematic-debugging` when something fails and the cause is not obvious, `superpowers:verification-before-completion` before claiming a section is done.
 
