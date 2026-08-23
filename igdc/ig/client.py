@@ -84,7 +84,18 @@ def _participant(user: Any) -> Participant:
 _SHARE_TYPES = frozenset({
     "media_share", "clip", "story_share", "reel_share",
     "xma_media_share", "xma_clip", "xma_story_share", "xma_reel_share",
+    "xma_profile", "xma_link",
 })
+
+# What each share is, for the cases where Instagram sends no link to follow.
+_XMA_LABEL = {
+    "xma_clip": "shared a reel", "xma_reel_share": "shared a reel",
+    "xma_media_share": "shared a post", "xma_story_share": "shared a story",
+    "xma_profile": "shared a profile", "xma_link": "shared a link",
+    "media_share": "shared a post", "clip": "shared a reel",
+    "story_share": "shared a story", "reel_share": "shared a reel",
+    "raven_media": "disappearing photo or video",
+}
 
 # Instagram's own bookkeeping — "liked a message", "you called". There is
 # nothing to show, so these are dropped rather than mirrored as empty rows.
@@ -96,6 +107,11 @@ def _kind(item: Any) -> AttachmentKind:
     if item_type == "media":
         media = getattr(item, "media", None)
         return "video" if getattr(media, "media_type", 1) == 2 else "photo"
+    if item_type == "raven_media":
+        # A disappearing photo or video. Reading it from the CDN is an ordinary
+        # GET — it never sends a seen receipt.
+        media = _dig(getattr(item, "visual_media", None), "media")
+        return "video" if _dig(media, "media_type") == 2 else "photo"
     if item_type == "voice_media":
         return "voice"
     if item_type == "animated_media":
@@ -115,6 +131,60 @@ def _dig(obj: Any, *keys: str) -> Any:
     return obj
 
 
+def _first(seq: Any) -> Any:
+    if isinstance(seq, (list, tuple)) and seq:
+        return seq[0]
+    return None
+
+
+def _raw_xma_entry(item: Any) -> dict | None:
+    """`raw_xma` is keyed by item type and holds a single entry, e.g.
+    `{"xma_clip": [{...}]}`. Some shares put everything here and leave
+    `xma_share` empty."""
+    raw = getattr(item, "raw_xma", None)
+    if not isinstance(raw, dict):
+        return None
+    for value in raw.values():
+        entry = _first(value)
+        if isinstance(entry, dict):
+            return entry
+    return None
+
+
+# What to say for item types that carry no text and no media of their own.
+_EVENT_TEXT = {
+    "video_call_event": "*(video call)*",
+    "xma_reel_mention": "*(mentioned you in a reel)*",
+    "action_log": "",
+}
+
+
+def _describe(item: Any) -> str:
+    """Words for a message with nothing to render.
+
+    Instagram adds item types without warning, so the fallback names the type:
+    an unhandled one shows up as a diagnosable gap rather than an anonymous
+    'unsupported message'.
+    """
+    item_type = _str(getattr(item, "item_type", "")) or "unknown"
+    if item_type in _EVENT_TEXT:
+        return _EVENT_TEXT[item_type]
+    entry = _raw_xma_entry(item)
+    if entry is not None:
+        said = (_str(entry.get("caption_body_text")) or _str(entry.get("title_text"))
+                or _str(entry.get("header_title_text")))
+        if said:
+            return f"*{said}*"
+    if item_type in _XMA_LABEL:
+        return f"*({_XMA_LABEL[item_type]} — open Instagram)*"
+    placeholder = getattr(item, "placeholder", None)
+    if placeholder is not None:
+        title = _str(_dig(placeholder, "title")) or "unavailable"
+        message = _str(_dig(placeholder, "message"))
+        return f"*{title}{' — ' + message if message else ''}*"
+    return f"*(unsupported: {item_type} — open Instagram)*"
+
+
 def _attachments(item: Any) -> tuple[Attachment, ...]:
     kind = _kind(item)
     item_id = _str(getattr(item, "id", "media"))
@@ -124,10 +194,37 @@ def _attachments(item: Any) -> tuple[Attachment, ...]:
         # `video_url` is the permalink, not a media file — shares are linked,
         # never downloaded, and Discord unfurls them into a preview anyway.
         url = _str(_dig(share, "video_url")) or _str(_dig(share, "preview_url"))
+        if url:
+            return (Attachment(kind="share", url=url, filename=f"{item_id}.jpg",
+                               caption=_str(_dig(share, "title")) or None),)
+
+    if kind == "share":
+        # `xma_share` is sometimes empty and everything lives in `raw_xma`.
+        entry = _raw_xma_entry(item)
+        url = _str((entry or {}).get("target_url"))
+        if url:
+            caption = _str((entry or {}).get("title_text")) or None
+            return (Attachment(kind="share", url=url, filename=f"{item_id}.jpg",
+                               caption=caption),)
+
+    if kind == "voice":
+        # instagrapi hangs the voice payload off `media`, not `voice_media`,
+        # and exposes it as `audio_url`.
+        media = getattr(item, "media", None) or getattr(item, "voice_media", None)
+        url = _str(getattr(media, "audio_url", "")) or _str(_dig(media, "audio", "audio_src"))
         if not url:
             return ()
-        return (Attachment(kind="share", url=url, filename=f"{item_id}.jpg",
-                           caption=_str(_dig(share, "title")) or None),)
+        return (Attachment(kind="voice", url=url, filename=f"{item_id}.m4a"),)
+
+    visual = getattr(item, "visual_media", None)
+    if visual is not None:
+        media = _dig(visual, "media")
+        url = _str(_dig(_first(_dig(media, "video_versions")), "url")) if kind == "video" else ""
+        url = url or _str(_dig(_first(_dig(media, "image_versions2", "candidates")), "url"))
+        if not url:
+            return ()
+        suffix = ".mp4" if kind == "video" else ".jpg"
+        return (Attachment(kind=kind, url=url, filename=f"{item_id}{suffix}"),)
 
     animated = getattr(item, "animated_media", None)
     if animated is not None:
@@ -153,13 +250,17 @@ def _attachments(item: Any) -> tuple[Attachment, ...]:
 
 def _message(item: Any, thread_id: str, me_id: str) -> Message:
     sender_id = _str(getattr(item, "user_id", ""))
+    attachments = _attachments(item)
+    text = getattr(item, "text", None) or None
+    if text is None and not attachments:
+        text = _describe(item) or None
     return Message(
         item_id=_str(getattr(item, "id", "")),
         thread_id=thread_id,
         sender_id=sender_id,
         timestamp=_utc(getattr(item, "timestamp", 0)),
-        text=getattr(item, "text", None) or None,
-        attachments=_attachments(item),
+        text=text,
+        attachments=attachments,
         reply_to_item_id=_str(getattr(getattr(item, "reply", None), "id", "")) or None,
         is_from_me=sender_id == me_id,
     )

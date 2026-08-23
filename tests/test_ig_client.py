@@ -114,3 +114,87 @@ def test_system_action_log_entries_are_never_mirrored():
     client = InstagrapiClient(Stub(), Pacer(min_gap=0.0, sleep=lambda s: None))
     msgs = client.fetch_messages("t1")
     assert [m.item_id for m in msgs] == ["t1"]
+
+
+def test_voice_notes_resolve_to_a_downloadable_audio_file():
+    """`_attachments` looked for `item.voice_media`, but instagrapi puts the
+    payload on `item.media` and exposes the url as `audio_url` — so every voice
+    note arrived with no attachment at all."""
+    from igdc.ig.client import _attachments
+    media = type("M", (), {"media_type": 11, "audio_url": "https://cdn/v.m4a",
+                           "video_url": None, "thumbnail_url": None})()
+    got = _attachments(_Stub(item_type="voice_media", media=media))
+    assert len(got) == 1 and got[0].kind == "voice" and got[0].url == "https://cdn/v.m4a"
+
+
+def test_disappearing_photos_resolve_through_visual_media():
+    from igdc.ig.client import _attachments
+    item = _Stub(item_type="raven_media", visual_media={"media": {
+        "media_type": 1,
+        "image_versions2": {"candidates": [{"url": "https://cdn/raven.jpg"}]}}})
+    got = _attachments(item)
+    assert len(got) == 1 and got[0].kind == "photo" and got[0].url == "https://cdn/raven.jpg"
+
+
+def test_disappearing_videos_prefer_the_video_url():
+    from igdc.ig.client import _attachments
+    item = _Stub(item_type="raven_media", visual_media={"media": {
+        "media_type": 2,
+        "video_versions": [{"url": "https://cdn/raven.mp4"}],
+        "image_versions2": {"candidates": [{"url": "https://cdn/thumb.jpg"}]}}})
+    got = _attachments(item)
+    assert got[0].kind == "video" and got[0].url == "https://cdn/raven.mp4"
+
+
+def test_payload_free_events_are_described_in_words():
+    """`video_call_event` and friends carry no text and no media at all. There
+    is nothing to render, so say what happened instead of posting a blank row."""
+    from igdc.ig.client import _message
+    for item_type, expected in [("video_call_event", "video call"),
+                                ("xma_reel_mention", "reel")]:
+        msg = _message(_Stub(item_type=item_type), "t1", "100")
+        assert expected in msg.text.lower(), item_type
+
+
+def test_unavailable_posts_say_why():
+    from igdc.ig.client import _message
+    item = _Stub(item_type="placeholder",
+                 placeholder={"title": "Post unavailable", "message": "This post is unavailable."})
+    assert "unavailable" in _message(item, "t1", "100").text.lower()
+
+
+def test_an_unknown_future_item_type_names_itself():
+    """Instagram adds item types without warning. An unhandled one must name
+    itself so the gap is diagnosable from the Discord thread, rather than
+    rendering as an anonymous 'unsupported message'."""
+    from igdc.ig.client import _message
+    assert "brand_new_type" in _message(_Stub(item_type="brand_new_type"), "t1", "100").text
+
+
+def test_shares_fall_back_to_raw_xma_when_the_share_object_is_missing():
+    """Some shares arrive with `xma_share` empty and everything in `raw_xma`,
+    which is keyed by item type and holds a single entry."""
+    from igdc.ig.client import _attachments
+    item = _Stub(item_type="xma_clip", raw_xma={"xma_clip": [{
+        "target_url": "https://www.instagram.com/reel/ABC/", "title_text": "a reel"}]})
+    got = _attachments(item)
+    assert len(got) == 1 and got[0].kind == "share"
+    assert got[0].url == "https://www.instagram.com/reel/ABC/" and got[0].caption == "a reel"
+
+
+def test_an_expired_share_says_what_instagram_says():
+    from igdc.ig.client import _message
+    item = _Stub(item_type="xma_story_share", raw_xma={"xma_story_share": [{
+        "target_url": None, "preview_url": None, "caption_body_text": "Story unavailable"}]})
+    assert "Story unavailable" in _message(item, "t1", "100").text
+
+
+def test_a_share_with_no_link_at_all_is_named_by_kind():
+    from igdc.ig.client import _message
+    assert "profile" in _message(_Stub(item_type="xma_profile"), "t1", "100").text.lower()
+
+
+def test_an_expired_disappearing_photo_says_so():
+    from igdc.ig.client import _message
+    text = _message(_Stub(item_type="raven_media", visual_media={}), "t1", "100").text
+    assert "disappearing" in text.lower()
