@@ -43,19 +43,20 @@ def inbox(tmp_path):
 
 @pytest.mark.asyncio
 async def test_ensure_thread_creates_once_and_caches(inbox):
-    first = await inbox.ensure_thread(SNAP)
-    second = await inbox.ensure_thread(SNAP)
+    first, created_first = await inbox.ensure_thread(SNAP)
+    second, created_second = await inbox.ensure_thread(SNAP)
     assert first == second
+    assert (created_first, created_second) == (True, False)
     assert len(inbox.gateway.threads) == 1
 
 @pytest.mark.asyncio
 async def test_created_thread_carries_the_ig_thread_marker(inbox):
-    tid = await inbox.ensure_thread(SNAP)
+    tid, _ = await inbox.ensure_thread(SNAP)
     assert decode_thread_marker(inbox.gateway.threads[tid].starter_footer) == "t1"
 
 @pytest.mark.asyncio
 async def test_post_message_uses_sender_identity_and_stamps_the_item_marker(inbox):
-    tid = await inbox.ensure_thread(SNAP)
+    tid, _ = await inbox.ensure_thread(SNAP)
     msg = Message("m1", "t1", "200", TS, text="hey")
     await inbox.post_message(tid, msg, SNAP.participants[0])
     _, username, content, footer = inbox.gateway.posted[-1]
@@ -65,7 +66,7 @@ async def test_post_message_uses_sender_identity_and_stamps_the_item_marker(inbo
 
 @pytest.mark.asyncio
 async def test_mapping_rebuilds_from_discord_after_the_database_is_wiped(inbox, tmp_path):
-    tid = await inbox.ensure_thread(SNAP)
+    tid, _ = await inbox.ensure_thread(SNAP)
     await inbox.post_message(tid, Message("m1", "t1", "200", TS, text="hey"), SNAP.participants[0])
     wiped = DiscordInbox(gateway=inbox.gateway, store=Store.open(tmp_path / "fresh.sqlite3"))
     assert await wiped.rebuild_mappings() == {"t1": tid}

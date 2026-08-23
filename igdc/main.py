@@ -34,7 +34,7 @@ SELFTEST_SNAPSHOT = ThreadSnapshot(
 async def _selftest(inbox: DiscordInbox) -> None:
     """Create one thread and post one message, so §6 can be verified without
     Instagram. Uses a fixture snapshot, never live data."""
-    discord_thread_id = await inbox.ensure_thread(SELFTEST_SNAPSHOT)
+    discord_thread_id, _ = await inbox.ensure_thread(SELFTEST_SNAPSHOT)
     msg = Message(
         item_id=f"selftest-{int(datetime.now(tz=timezone.utc).timestamp())}",
         thread_id=SELFTEST_SNAPSHOT.thread_id,
@@ -96,7 +96,8 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             # and stay up on the Discord side rather than crash-looping.
             log.error("instagram session unusable, not polling: %s", exc)
             return
-        router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id)
+        router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id,
+                        backfill_messages=cfg.backfill_messages)
         poller = Poller(
             ig=ig,
             router=router,

@@ -37,6 +37,9 @@ def test_message_older_than_the_cursor_is_ignored(router):
 @pytest.mark.asyncio
 async def test_handle_thread_forwards_in_chronological_order(router):
     snap = router.ig.fetch_inbox()[1]                     # t1
+    # Create the thread first so this exercises the steady-state path: a thread
+    # created inside handle_thread backfills its history instead (§8).
+    await router.inbox.ensure_thread(snap)
     count = await router.handle_thread(snap)
     assert count == 2
     contents = [p[2] for p in router.inbox.gateway.posted]
