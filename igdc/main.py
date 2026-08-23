@@ -10,9 +10,14 @@ from dotenv import load_dotenv
 
 from igdc.config import Config, ConfigError, load_config
 from igdc.core.models import Message, Participant, ThreadSnapshot
+from igdc.core.pacing import AdaptiveSchedule, Pacer
+from igdc.core.router import Router
 from igdc.core.store import Store
 from igdc.dc.bot import DiscordGateway, build_client
 from igdc.dc.inbox import DiscordInbox
+from igdc.ig.client import InstagrapiClient
+from igdc.ig.poller import Poller
+from igdc.ig.session import SessionInvalid, SessionMissing, load_session
 from igdc.logging_setup import setup_logging
 
 log = logging.getLogger(__name__)
@@ -41,24 +46,71 @@ async def _selftest(inbox: DiscordInbox) -> None:
     log.info("selftest posted into discord thread %s", discord_thread_id)
 
 
-def run(cfg: Config, selftest: bool = False) -> None:
+async def _seed_cursors(inbox: DiscordInbox, mappings: dict[str, int]) -> int:
+    """Discord is the system of record: for any thread we have no cached cursor
+    for, read it back out of the newest `igm:` marker in the Discord thread."""
+    seeded = 0
+    for ig_thread_id, discord_thread_id in mappings.items():
+        if inbox.store.get_cursor(ig_thread_id) is not None:
+            continue
+        recovered = await inbox.recover_cursor(discord_thread_id)
+        if recovered is None:
+            continue
+        item_id, timestamp = recovered
+        inbox.store.mark_seen(item_id)
+        inbox.store.set_cursor(ig_thread_id, timestamp)
+        seeded += 1
+    return seeded
+
+
+def _build_ig(cfg: Config) -> InstagrapiClient:
+    pacer = Pacer(min_gap=cfg.min_call_gap_seconds)
+    return InstagrapiClient(load_session(cfg.session_path, cfg.ig_username), pacer)
+
+
+def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
     setup_logging(cfg.log_level, cfg.log_dir)
     store = Store.open(cfg.db_path)
     client = build_client()
+    poller_task: asyncio.Task | None = None
 
     @client.event
     async def on_ready() -> None:
+        nonlocal poller_task
         log.info("connected to discord as %s", client.user)
         gateway = DiscordGateway(client, cfg.inbox_channel_id)
         inbox = DiscordInbox(gateway=gateway, store=store)
         mappings = await inbox.rebuild_mappings()
         log.info("rebuilt %d mappings from discord", len(mappings))
+        seeded = await _seed_cursors(inbox, mappings)
+        log.info("seeded %d cursors from discord markers", seeded)
         if selftest:
             await _selftest(inbox)
+            return
+        if not poll or poller_task is not None:
+            return
+        try:
+            ig = _build_ig(cfg)
+        except (SessionMissing, SessionInvalid) as exc:
+            # No session is a setup problem, not a runtime one. Say so loudly
+            # and stay up on the Discord side rather than crash-looping.
+            log.error("instagram session unusable, not polling: %s", exc)
+            return
+        router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id)
+        poller = Poller(
+            ig=ig,
+            router=router,
+            schedule=AdaptiveSchedule(active=cfg.poll_active, idle=cfg.poll_idle,
+                                      active_window=cfg.active_window_seconds),
+        )
+        poller_task = asyncio.create_task(poller.run(), name="ig-poller")
+        log.info("poller started")
 
     try:
         client.run(cfg.discord_token, log_handler=None)
     finally:
+        if poller_task is not None:
+            poller_task.cancel()
         store.close()
 
 
@@ -70,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"CONFIG ERROR: {exc}", file=sys.stderr)
         return 1
-    run(cfg, selftest="--selftest" in argv)
+    run(cfg, selftest="--selftest" in argv, poll="--no-poll" not in argv)
     return 0
 
 
