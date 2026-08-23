@@ -45,7 +45,7 @@ This plan is divided into **sections**. Each section is one session's work: it h
 | 2 | SQLite cache store | 0, 1 | no | [x] | Implemented exactly as written; 9 tests pass. The no-text grep in the Verification block matches the `Store` docstring's own "don't add a `body` column" warning — no schema column matches. Every column is an id, an epoch, or a rowid. |
 | 3 | Pacing, jitter, backoff, send caps | 0 | no | [x] | Implemented exactly as written; 8 tests pass, whole suite 27 passed in 0.38s. `--durations=5` slowest is 0.31s (§2's bounded-seen-set test) — nothing in pacing sleeps, clock/RNG/sleep are all injected. |
 | 4 | IG session + login CLI | 0, 3 | **yes** | [x] | Verified live 2026-08-23. Human ran `uv run python -m igdc.ig.session login`; `session.json` written at `-rw-------` (600) and is gitignored. Reload check printed `reload OK <handle>`. Device settings are reused from the existing file on relogin, never regenerated. |
-| 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | Code + 6 unit tests done and committed (`f68286f`); Steps 1–7, 9 ticked. Both static invariant greps print nothing. **Step 8 (live read-only smoke) NOT done** — blocked on §4's session. `_translate` matches on exception *class name*, so instagrapi moving its exception module cannot break §14. |
+| 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | Code, 6 unit tests, and both static invariant greps pass (nothing outside `_call`, no seen receipts anywhere in `igdc/ig/`). Live Step 8 ran 2026-08-23 and printed 5 real conversations, correctly normalised (4 dm + 1 group, tz-aware UTC). **NOT ticked: the phone unread-badge confirmation is still outstanding** — the human could not check at the time. Tick only once they confirm no conversation was marked seen. |
 | 6 | Discord bot, threads, rebuild-from-Discord | 0, 1, 2 | no | [x] | Verified live 2026-08-23 against a real bot and server. Selftest created thread `<thread-id>` in `#instagram` with starter footer `igt:selftest-thread`, message posted under the webhook identity `Selftest Person (@selftest)` with footer `igm:selftest-1787506863@...`. **Load-bearing gate passed:** deleted `igdc.sqlite3`, restarted, log read `rebuilt 1 mappings from discord` and the mapping table came back as `[('selftest-thread', <thread-id>)]`. `DiscordGateway.list_threads()` returns `DiscordThreadView`; `--selftest` is a permanent flag on `main.py`. |
 | 7 | Inbound text pipeline (poller + router) | 2, 3, 5, 6 | **yes** | [ ] | Code + 9 unit tests done and committed (`4de98a4`); Steps 1–9 ticked. **The 7-point live milestone gate has NOT been run** — no credentials, and §5/§6 are themselves unticked. `main.py` takes `--no-poll` for Discord-only runs. `test_handle_thread_forwards_in_chronological_order` now creates the thread first, because §8 makes a *newly created* thread backfill rather than forward. |
 | 8 | Backfill on thread creation | 7 | yes | [ ] | Code + 6 unit tests done and committed (`014aded`); Steps 1–6 ticked, live check NOT run. **`DiscordInbox.ensure_thread` now returns `tuple[int, bool]`** — §9–§13 must unpack it. Backfill covers every message *except the newest*: the newest is what created the thread and still forwards live below the history, exactly as §8's verification describes. |
@@ -1406,7 +1406,7 @@ Requires `IGClient` to be declared `@runtime_checkable`.
 
 Run: `uv run pytest tests/test_ig_client.py -v` → 6 passed
 
-- [ ] **Step 8: One live read-only smoke test**
+- [x] **Step 8: One live read-only smoke test**
 
 ```bash
 uv run python -c "
