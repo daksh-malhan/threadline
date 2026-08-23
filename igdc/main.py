@@ -8,12 +8,16 @@ from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 
+import discord
+from discord import app_commands
+
 from igdc.config import Config, ConfigError, load_config
 from igdc.core.models import Message, Participant, ThreadSnapshot
 from igdc.core.pacing import AdaptiveSchedule, Pacer, SendCap
 from igdc.core.router import Router
 from igdc.core.store import Store
 from igdc.dc.bot import DiscordGateway, DiscordMessageView, build_client
+from igdc.dc.control import setup_dm_command
 from igdc.dc.inbox import DiscordInbox
 from igdc.dc.outbound import OutboundHandler
 from igdc.ig.client import InstagrapiClient
@@ -75,6 +79,9 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
     client = build_client()
     poller_task: asyncio.Task | None = None
     outbound: OutboundHandler | None = None
+    live: tuple | None = None            # (ig, store, router, send_cap), once connected
+    tree = app_commands.CommandTree(client)
+    setup_dm_command(tree, cfg.guild_id, cfg.owner_user_id, lambda: live)
 
     @client.event
     async def on_message(message) -> None:
@@ -86,8 +93,9 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
 
     @client.event
     async def on_ready() -> None:
-        nonlocal poller_task, outbound
+        nonlocal poller_task, outbound, live
         log.info("connected to discord as %s", client.user)
+        await tree.sync(guild=discord.Object(id=cfg.guild_id))
         gateway = DiscordGateway(client, cfg.inbox_channel_id)
         inbox = DiscordInbox(gateway=gateway, store=store,
                              media_cache_dir=cfg.media_cache_dir,
@@ -122,6 +130,7 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
                                                     new_convos_per_day=cfg.new_convos_per_day),
                                    owner_user_id=cfg.owner_user_id,
                                    cache_dir=cfg.media_cache_dir)
+        live = (ig, store, router, outbound.send_cap)
         poller = Poller(
             ig=ig,
             router=router,
