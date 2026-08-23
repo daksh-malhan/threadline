@@ -44,9 +44,9 @@ This plan is divided into **sections**. Each section is one session's work: it h
 | 1 | Domain models + Discord marker codec | 0 | no | [x] | Built test-first in two commits: models (test → impl), then markers (test → impl). Plan's Step 1 wrote `models.py` before its test; reordered so the model test failed first. Code and names are exactly as specified. |
 | 2 | SQLite cache store | 0, 1 | no | [x] | Implemented exactly as written; 9 tests pass. The no-text grep in the Verification block matches the `Store` docstring's own "don't add a `body` column" warning — no schema column matches. Every column is an id, an epoch, or a rowid. |
 | 3 | Pacing, jitter, backoff, send caps | 0 | no | [x] | Implemented exactly as written; 8 tests pass, whole suite 27 passed in 0.38s. `--durations=5` slowest is 0.31s (§2's bounded-seen-set test) — nothing in pacing sleeps, clock/RNG/sleep are all injected. |
-| 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | |
-| 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | |
-| 6 | Discord bot, threads, rebuild-from-Discord | 0, 1, 2 | no | [ ] | |
+| 4 | IG session + login CLI | 0, 3 | **yes** | [ ] | Code + 3 unit tests done and committed (`d7bc4f1`); Steps 1–4, 6 ticked. **Step 5 (real login) NOT done** — needs the human at the password/2FA prompt, and `.env` still holds a placeholder `IG_USERNAME`. No `session.json` exists. Do not tick until `uv run python -m igdc.ig.session login` has run and the reload check passes. |
+| 5 | IG client wrapper + fake client | 1, 3, 4 | read-only | [ ] | Code + 6 unit tests done and committed (`f68286f`); Steps 1–7, 9 ticked. Both static invariant greps print nothing. **Step 8 (live read-only smoke) NOT done** — blocked on §4's session. `_translate` matches on exception *class name*, so instagrapi moving its exception module cannot break §14. |
+| 6 | Discord bot, threads, rebuild-from-Discord | 0, 1, 2 | no | [ ] | Code + 4 unit tests done and committed (`06995ca`); Steps 1–6, 8 ticked. **Step 7 and the live rebuild gate NOT done** — `.env` holds placeholder Discord token/ids and the bot application has not been created. `main.py --selftest` is implemented and ready. The delete-the-DB rebuild gate is load-bearing: §7 must not start until it passes. |
 | 7 | Inbound text pipeline (poller + router) | 2, 3, 5, 6 | **yes** | [ ] | |
 | 8 | Backfill on thread creation | 7 | yes | [ ] | |
 | 9 | Inbound media | 7 | yes | [ ] | |
@@ -993,7 +993,7 @@ uv run pytest --durations=5 # confirms no test actually sleeps
 **Interfaces:**
 - Produces: `load_session(path, username) -> instagrapi.Client` (raises `SessionMissing` / `SessionInvalid`), `interactive_login(path, username, password, verification_code=None) -> instagrapi.Client`, `SessionMissing`, `SessionInvalid`.
 
-- [ ] **Step 1: Write the failing session test (no network — the instagrapi client is faked)**
+- [x] **Step 1: Write the failing session test (no network — the instagrapi client is faked)**
 
 ```python
 # tests/test_session.py
@@ -1033,11 +1033,11 @@ def test_unusable_session_raises_session_invalid(tmp_path):
         load_session(path, "me", client_factory=FakeClient)
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_session.py -v` → `ModuleNotFoundError`
 
-- [ ] **Step 3: Implement `igdc/ig/session.py`**
+- [x] **Step 3: Implement `igdc/ig/session.py`**
 
 ```python
 from __future__ import annotations
@@ -1104,7 +1104,7 @@ if __name__ == "__main__":  # uv run python -m igdc.ig.session login
     print(f"OK — session saved to {cfg.session_path}")
 ```
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_session.py -v` → 3 passed
 
@@ -1117,7 +1117,7 @@ ls -l session.json      # must show -rw------- (600)
 
 If Instagram issues a challenge here, complete it in the Instagram app on the phone first, wait a few minutes, then retry. **Do not retry in a loop.**
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add -A && git commit -m "feat: instagram session loading and one-time interactive login"
@@ -1167,7 +1167,7 @@ class IGClient(Protocol):
     def me_id(self) -> str: ...
 ```
 
-- [ ] **Step 1: Write `tests/fixtures/inbox.json`**
+- [x] **Step 1: Write `tests/fixtures/inbox.json`**
 
 Two threads — one 1:1, one group — each with a couple of messages. Shape mirrors what §5's normaliser produces, not instagrapi's raw shape.
 
@@ -1193,7 +1193,7 @@ Two threads — one 1:1, one group — each with a couple of messages. Shape mir
 }
 ```
 
-- [ ] **Step 2: Write the failing fake-client test**
+- [x] **Step 2: Write the failing fake-client test**
 
 ```python
 # tests/test_ig_client.py
@@ -1236,11 +1236,11 @@ def test_sent_calls_are_recorded_for_assertions(ig):
     assert ig.sent == [("t1", "hello")]
 ```
 
-- [ ] **Step 3: Run it and confirm it fails**
+- [x] **Step 3: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_ig_client.py -v` → `ModuleNotFoundError: igdc.ig.fake`
 
-- [ ] **Step 4: Implement `igdc/ig/fake.py`**
+- [x] **Step 4: Implement `igdc/ig/fake.py`**
 
 ```python
 from __future__ import annotations
@@ -1337,11 +1337,11 @@ class FakeIGClient:
         return Path(dest)
 ```
 
-- [ ] **Step 5: Run the tests and confirm they pass**
+- [x] **Step 5: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_ig_client.py -v` → 5 passed
 
-- [ ] **Step 6: Implement `igdc/ig/client.py` — the real one**
+- [x] **Step 6: Implement `igdc/ig/client.py` — the real one**
 
 Key requirements, all load-bearing:
 
@@ -1391,7 +1391,7 @@ Write `_translate(exc)` to inspect the exception class name (`"Challenge" in nam
 
 Normalisers to write in the same file: `_participant(user) -> Participant`, `_message(item, thread_id, me_id) -> Message` (mapping `item.item_type` to `AttachmentKind`: `media`→photo/video by media_type, `voice_media`→voice, `media_share`/`clip`/`story_share`→share, unknown→other), `_snapshot(thread) -> ThreadSnapshot`.
 
-- [ ] **Step 7: Write a contract test that both clients satisfy**
+- [x] **Step 7: Write a contract test that both clients satisfy**
 
 ```python
 # append to tests/test_ig_client.py
@@ -1424,7 +1424,7 @@ for t in ig.fetch_inbox(limit=5):
 
 Expected: five real conversations printed. **Nothing is marked as read by this.** Verify on the phone that unread badges are unchanged.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add -A && git commit -m "feat: single-flight instagram client, normalisation, and fake client"
@@ -1468,7 +1468,7 @@ class DiscordInbox:
     async def recover_cursor(self, discord_thread_id: int) -> tuple[str, datetime] | None
 ```
 
-- [ ] **Step 1: Write the failing inbox test against a fake Discord layer**
+- [x] **Step 1: Write the failing inbox test against a fake Discord layer**
 
 ```python
 # tests/test_inbox.py
@@ -1546,11 +1546,11 @@ async def test_mapping_rebuilds_from_discord_after_the_database_is_wiped(inbox, 
     assert await wiped.recover_cursor(tid) == ("m1", TS)
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `uv run pytest tests/test_inbox.py -v` → `ModuleNotFoundError: igdc.dc.inbox`
 
-- [ ] **Step 3: Implement `igdc/dc/inbox.py`**
+- [x] **Step 3: Implement `igdc/dc/inbox.py`**
 
 `DiscordInbox` takes a `gateway` (the thin Discord API surface faked above) and a `Store`. Required behaviour:
 
@@ -1593,11 +1593,11 @@ async def recover_cursor(self, discord_thread_id) -> tuple[str, datetime] | None
     return decode_message_marker(await self.gateway.newest_message_footer(discord_thread_id))
 ```
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: `uv run pytest tests/test_inbox.py -v` → 4 passed
 
-- [ ] **Step 5: Implement the real gateway in `igdc/dc/bot.py`**
+- [x] **Step 5: Implement the real gateway in `igdc/dc/bot.py`**
 
 A `DiscordGateway` class with the same four methods, backed by discord.py:
 - `create_thread(name, footer)`: post a message to the inbox channel containing an embed whose **footer text** is `footer`, then `await message.create_thread(name=name, auto_archive_duration=10080)`; return `thread.id`. The starter message stays in the channel and is the durable record.
@@ -1605,7 +1605,7 @@ A `DiscordGateway` class with the same four methods, backed by discord.py:
 - `list_threads()`: `channel.threads` plus `async for t in channel.archived_threads(limit=None)`; each thread's `starter_footer` comes from `await channel.fetch_message(thread.id)` — a thread's id equals its starter message's id — reading `message.embeds[0].footer.text`.
 - `newest_message_footer(thread_id)`: `async for m in thread.history(limit=20)` returning the first footer that decodes; 20 rather than 1 because ordinary chatter (bot notices) may sit on top.
 
-- [ ] **Step 6: Wire `igdc/main.py`**
+- [x] **Step 6: Wire `igdc/main.py`**
 
 Loads config → sets up logging → opens `Store` → constructs the discord.py client with `intents.message_content = True` → on `on_ready`, runs `rebuild_mappings()` and logs how many mappings were recovered → holds the bot open. No Instagram anything yet.
 
@@ -1616,7 +1616,7 @@ uv run python -m igdc.main
 ```
 Then in a Python REPL against the running bot, or via a temporary `--selftest` flag on `main.py`, create a thread from a hardcoded `ThreadSnapshot` and post one message.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add -A && git commit -m "feat: discord bot, thread management, and rebuild-from-discord"
