@@ -67,3 +67,50 @@ def test_no_public_method_re_enters_the_single_flight_lock():
     client = InstagrapiClient(Stub(), Pacer(min_gap=0.0, sleep=lambda s: None))
     client._lock = NonReentrantLock()
     assert client.me_participant().username == "owner_handle"
+
+
+class _Stub:
+    """Shapes instagrapi actually returns for the non-text item types that make
+    up roughly a third of a real inbox."""
+
+    def __init__(self, **kw):
+        self.id, self.user_id, self.text = "9", "200", None
+        self.timestamp, self.media, self.voice_media, self.clip = 1787462085, None, None, None
+        self.xma_share, self.animated_media, self.reply = None, None, None
+        self.__dict__.update(kw)
+
+
+def test_shared_reels_are_recognised_and_linked_not_dropped():
+    """Instagram renamed shared posts to `xma_*` item types. `_kind` only knew
+    the old names, so every shared reel arrived with no attachment and no text
+    and rendered as an unsupported message."""
+    from igdc.ig.client import _attachments
+    share = type("X", (), {"video_url": "https://www.instagram.com/reel/EXAMPLE1reel/",
+                           "title": "watch this", "preview_url": "https://cdn/p.jpg"})()
+    for item_type in ("xma_clip", "xma_media_share", "xma_story_share"):
+        got = _attachments(_Stub(item_type=item_type, xma_share=share))
+        assert len(got) == 1, item_type
+        assert got[0].kind == "share"
+        assert got[0].url == "https://www.instagram.com/reel/EXAMPLE1reel/"
+        assert got[0].caption == "watch this"
+
+
+def test_gifs_arrive_as_a_downloadable_video():
+    from igdc.ig.client import _attachments
+    item = _Stub(item_type="animated_media",
+                 animated_media={"id": "g1", "images": {"fixed_height": {"mp4": "https://cdn/g.mp4"}}})
+    got = _attachments(item)
+    assert len(got) == 1 and got[0].kind == "video" and got[0].url == "https://cdn/g.mp4"
+
+
+def test_system_action_log_entries_are_never_mirrored():
+    """`action_log` is Instagram's own bookkeeping — "liked a message", "you
+    called". Mirroring it posts a row with nothing in it."""
+    class Stub:
+        user_id = "100"
+        def direct_messages(self, thread_id, amount=25):
+            return [_Stub(item_type="action_log", id="a1"),
+                    _Stub(item_type="text", id="t1", text="hello")]
+    client = InstagrapiClient(Stub(), Pacer(min_gap=0.0, sleep=lambda s: None))
+    msgs = client.fetch_messages("t1")
+    assert [m.item_id for m in msgs] == ["t1"]

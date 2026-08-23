@@ -79,6 +79,18 @@ def _participant(user: Any) -> Participant:
     )
 
 
+# Instagram renamed shared posts to `xma_*` some time after this project was
+# designed. Both spellings are live in a real inbox, so both are recognised.
+_SHARE_TYPES = frozenset({
+    "media_share", "clip", "story_share", "reel_share",
+    "xma_media_share", "xma_clip", "xma_story_share", "xma_reel_share",
+})
+
+# Instagram's own bookkeeping — "liked a message", "you called". There is
+# nothing to show, so these are dropped rather than mirrored as empty rows.
+SKIPPED_ITEM_TYPES = frozenset({"action_log"})
+
+
 def _kind(item: Any) -> AttachmentKind:
     item_type = _str(getattr(item, "item_type", ""))
     if item_type == "media":
@@ -86,13 +98,47 @@ def _kind(item: Any) -> AttachmentKind:
         return "video" if getattr(media, "media_type", 1) == 2 else "photo"
     if item_type == "voice_media":
         return "voice"
-    if item_type in ("media_share", "clip", "story_share"):
+    if item_type == "animated_media":
+        return "video"
+    if item_type in _SHARE_TYPES:
         return "share"
     return "other"
 
 
+def _dig(obj: Any, *keys: str) -> Any:
+    """Walk nested dicts or objects. instagrapi models some payloads as plain
+    dicts and others as pydantic objects, sometimes for the same field."""
+    for key in keys:
+        if obj is None:
+            return None
+        obj = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+    return obj
+
+
 def _attachments(item: Any) -> tuple[Attachment, ...]:
     kind = _kind(item)
+    item_id = _str(getattr(item, "id", "media"))
+
+    share = getattr(item, "xma_share", None)
+    if kind == "share" and share is not None:
+        # `video_url` is the permalink, not a media file — shares are linked,
+        # never downloaded, and Discord unfurls them into a preview anyway.
+        url = _str(_dig(share, "video_url")) or _str(_dig(share, "preview_url"))
+        if not url:
+            return ()
+        return (Attachment(kind="share", url=url, filename=f"{item_id}.jpg",
+                           caption=_str(_dig(share, "title")) or None),)
+
+    animated = getattr(item, "animated_media", None)
+    if animated is not None:
+        images = _dig(animated, "images") or {}
+        frame = (images.get("fixed_height") if isinstance(images, dict) else None) \
+            or (next(iter(images.values()), None) if isinstance(images, dict) else None)
+        url = _str(_dig(frame, "mp4")) or _str(_dig(frame, "url"))
+        if not url:
+            return ()
+        return (Attachment(kind="video", url=url, filename=f"{item_id}.mp4"),)
+
     if kind == "other" and not getattr(item, "media", None):
         return ()
     media = getattr(item, "media", None) or getattr(item, "voice_media", None) or getattr(item, "clip", None)
@@ -101,7 +147,7 @@ def _attachments(item: Any) -> tuple[Attachment, ...]:
         return ()
     suffix = ".mp4" if kind in ("video", "voice") else ".jpg"
     return (Attachment(kind=kind, url=_str(url),
-                       filename=f"{_str(getattr(item, 'id', 'media'))}{suffix}",
+                       filename=f"{item_id}{suffix}",
                        caption=_str(getattr(media, "caption_text", "")) or None),)
 
 
@@ -188,7 +234,8 @@ class InstagrapiClient:
         items = self._call(lambda: self._c.direct_messages(thread_id, amount=limit))
         me_id = self.me_id
         # instagrapi returns newest-first; the project speaks chronological.
-        return [_message(i, thread_id, me_id) for i in reversed(list(items))]
+        return [_message(i, thread_id, me_id) for i in reversed(list(items))
+                if _str(getattr(i, "item_type", "")) not in SKIPPED_ITEM_TYPES]
 
     def fetch_events(self, thread_id: str, limit: int = 25) -> list[dict]:
         """Reaction state of the recent window. instagrapi hangs reactions off
