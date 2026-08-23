@@ -1,0 +1,72 @@
+from datetime import datetime, timezone
+import pytest
+from igdc.core.models import Message, Participant, ThreadSnapshot
+from igdc.core.store import Store
+from igdc.dc.inbox import DiscordInbox
+from igdc.dc.markers import decode_thread_marker
+
+TS = datetime(2026, 8, 23, 12, 0, tzinfo=timezone.utc)
+
+class FakeThread:
+    def __init__(self, id, name, starter_footer=""):
+        self.id, self.name = id, name
+        self.starter_footer = starter_footer
+        self.messages = []
+
+class FakeGateway:
+    """Stands in for everything igdc talks to on Discord's side."""
+    def __init__(self):
+        self.threads, self._next = {}, iter(range(500, 600))
+        self.posted = []
+    async def create_thread(self, name, footer):
+        tid = next(self._next)
+        self.threads[tid] = FakeThread(tid, name, footer)
+        return tid
+    async def post_webhook(self, thread_id, username, avatar_url, content, footer, files=None):
+        mid = len(self.posted) + 1
+        self.posted.append((thread_id, username, content, footer))
+        self.threads[thread_id].messages.append((mid, footer))
+        return mid
+    async def list_threads(self):
+        return list(self.threads.values())
+    async def newest_message_footer(self, thread_id):
+        msgs = self.threads[thread_id].messages
+        return msgs[-1][1] if msgs else None
+
+SNAP = ThreadSnapshot(
+    thread_id="t1", title="Sarah Kaur", is_group=False,
+    participants=(Participant("200", "sarah_k", "Sarah Kaur"),), last_activity=TS)
+
+@pytest.fixture
+def inbox(tmp_path):
+    return DiscordInbox(gateway=FakeGateway(), store=Store.open(tmp_path / "t.sqlite3"))
+
+@pytest.mark.asyncio
+async def test_ensure_thread_creates_once_and_caches(inbox):
+    first = await inbox.ensure_thread(SNAP)
+    second = await inbox.ensure_thread(SNAP)
+    assert first == second
+    assert len(inbox.gateway.threads) == 1
+
+@pytest.mark.asyncio
+async def test_created_thread_carries_the_ig_thread_marker(inbox):
+    tid = await inbox.ensure_thread(SNAP)
+    assert decode_thread_marker(inbox.gateway.threads[tid].starter_footer) == "t1"
+
+@pytest.mark.asyncio
+async def test_post_message_uses_sender_identity_and_stamps_the_item_marker(inbox):
+    tid = await inbox.ensure_thread(SNAP)
+    msg = Message("m1", "t1", "200", TS, text="hey")
+    await inbox.post_message(tid, msg, SNAP.participants[0])
+    _, username, content, footer = inbox.gateway.posted[-1]
+    assert username == "Sarah Kaur (@sarah_k)"
+    assert content == "hey"
+    assert "igm:m1@" in footer
+
+@pytest.mark.asyncio
+async def test_mapping_rebuilds_from_discord_after_the_database_is_wiped(inbox, tmp_path):
+    tid = await inbox.ensure_thread(SNAP)
+    await inbox.post_message(tid, Message("m1", "t1", "200", TS, text="hey"), SNAP.participants[0])
+    wiped = DiscordInbox(gateway=inbox.gateway, store=Store.open(tmp_path / "fresh.sqlite3"))
+    assert await wiped.rebuild_mappings() == {"t1": tid}
+    assert await wiped.recover_cursor(tid) == ("m1", TS)
