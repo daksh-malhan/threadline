@@ -18,6 +18,10 @@ class FakeGateway:
     def __init__(self):
         self.threads, self._next = {}, iter(range(500, 600))
         self.posted = []
+        self.reactions = []          # (thread_id, message_id, emoji)
+        self.contents = {}           # message_id -> current content
+        self.deleted = set()
+        self.reject_emoji = set()
     async def create_thread(self, name, footer):
         tid = next(self._next)
         self.threads[tid] = FakeThread(tid, name, footer)
@@ -25,8 +29,19 @@ class FakeGateway:
     async def post_webhook(self, thread_id, username, avatar_url, content, footer, files=None):
         mid = len(self.posted) + 1
         self.posted.append((thread_id, username, content, footer))
+        self.threads.setdefault(thread_id, FakeThread(thread_id, "", ""))
         self.threads[thread_id].messages.append((mid, footer))
+        self.contents[mid] = content
         return mid
+    async def add_reaction(self, thread_id, message_id, emoji):
+        if emoji in self.reject_emoji:
+            raise ValueError(f"Unknown emoji: {emoji}")
+        self.reactions.append((thread_id, message_id, emoji))
+    async def edit_message(self, thread_id, message_id, content):
+        self.contents[message_id] = content
+    async def history_footers(self, thread_id, limit=100):
+        thread = self.threads.get(thread_id)
+        return list(thread.messages) if thread else []
     async def list_threads(self):
         return list(self.threads.values())
     async def newest_message_footer(self, thread_id):

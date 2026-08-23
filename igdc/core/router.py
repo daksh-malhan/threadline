@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from igdc.core.models import Message, Participant, ThreadSnapshot
+from igdc.core.models import (
+    Message, Participant, ReactionEvent, ThreadSnapshot, UnsendEvent,
+)
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +20,9 @@ class Router:
     def __init__(self, store, inbox, ig, me_id: str, backfill_messages: int = 25) -> None:
         self.store, self.inbox, self.ig, self.me_id = store, inbox, ig, me_id
         self.backfill_messages = backfill_messages
+        # Which item ids we have mirrored per thread, so a vanished one reads
+        # as an unsend rather than as noise.
+        self._mirrored: dict[str, set[str]] = {}
 
     def should_forward(self, msg: Message) -> bool:
         if self.store.is_outbound(msg.item_id):   # we sent it from Discord
@@ -45,6 +50,47 @@ class Router:
             self.store.mark_seen(msg.item_id)
         self.store.set_cursor(snap.thread_id, max(m.timestamp for m in context))
 
+    @staticmethod
+    def _fingerprint(reactions: list[dict]) -> str:
+        """Emoji and actor ids only — a reaction fingerprint is not message text."""
+        return "|".join(sorted(f"{r.get('actor_id', '')}:{r.get('emoji', '')}" for r in reactions))
+
+    def detect_events(self, ig_thread_id: str, rows: list[dict]) -> list[ReactionEvent | UnsendEvent]:
+        """Diff a freshly fetched window against what we already mirrored.
+
+        A reaction whose fingerprint changed is new; an item we forwarded that
+        has vanished from a window still holding its neighbours was unsent.
+        """
+        events: list[ReactionEvent | UnsendEvent] = []
+        present = set()
+        for row in rows:
+            item_id = row["item_id"]
+            present.add(item_id)
+            reactions = row.get("reactions") or []
+            fingerprint = self._fingerprint(reactions)
+            if fingerprint == (self.store.reaction_fingerprint(item_id) or ""):
+                continue
+            self.store.set_reaction_fingerprint(item_id, fingerprint)
+            for reaction in reactions:
+                events.append(ReactionEvent(ig_thread_id, item_id,
+                                            reaction.get("emoji", ""), reaction.get("actor_id", "")))
+        if present:
+            for item_id in self._mirrored.get(ig_thread_id, set()) - present:
+                events.append(UnsendEvent(ig_thread_id, item_id))
+                self._mirrored[ig_thread_id].discard(item_id)
+        return events
+
+    async def handle_events(self, snap: ThreadSnapshot, thread_id: int) -> int:
+        rows = await asyncio.to_thread(self.ig.fetch_events, snap.thread_id)
+        applied = 0
+        for event in self.detect_events(snap.thread_id, rows):
+            if isinstance(event, ReactionEvent):
+                ok = await self.inbox.apply_reaction(thread_id, event.item_id, event.emoji)
+            else:
+                ok = await self.inbox.mark_unsent(thread_id, event.item_id)
+            applied += int(bool(ok))
+        return applied
+
     async def handle_thread(self, snap: ThreadSnapshot) -> int:
         thread_id, created = await self.inbox.ensure_thread(snap)
         if created:
@@ -59,5 +105,7 @@ class Router:
             # moves only after Discord has accepted the message, so a crash
             # mid-post re-forwards rather than loses.
             await self.inbox.post_message(thread_id, msg, sender)
+            self._mirrored.setdefault(snap.thread_id, set()).add(msg.item_id)
             forwarded += 1
+        await self.handle_events(snap, thread_id)
         return forwarded

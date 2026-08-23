@@ -43,6 +43,7 @@ class IGClient(Protocol):
 
     def fetch_inbox(self, limit: int = 20) -> list[ThreadSnapshot]: ...
     def fetch_messages(self, thread_id: str, limit: int = 25) -> list[Message]: ...
+    def fetch_events(self, thread_id: str, limit: int = 25) -> list[dict]: ...
     def send_text(self, thread_id: str, text: str) -> str: ...            # returns item_id
     def send_photo(self, thread_id: str, path: Path) -> str: ...
     def send_video(self, thread_id: str, path: Path) -> str: ...
@@ -174,6 +175,25 @@ class InstagrapiClient:
         me_id = self.me_id
         # instagrapi returns newest-first; the project speaks chronological.
         return [_message(i, thread_id, me_id) for i in reversed(list(items))]
+
+    def fetch_events(self, thread_id: str, limit: int = 25) -> list[dict]:
+        """Reaction state of the recent window. instagrapi hangs reactions off
+        the thread item; shapes stop here like everything else."""
+        items = self._call(lambda: self._c.direct_messages(thread_id, amount=limit))
+        rows: list[dict] = []
+        for item in items:
+            reactions = getattr(item, "reactions", None)
+            likes = list(getattr(reactions, "likes", []) or []) if reactions else []
+            emojis = list(getattr(reactions, "emojis", []) or []) if reactions else []
+            rows.append({
+                "item_id": _str(getattr(item, "id", "")),
+                "reactions": [
+                    {"emoji": _str(getattr(r, "emoji", "") or "\u2764\ufe0f"),
+                     "actor_id": _str(getattr(r, "sender_id", getattr(r, "user_id", "")))}
+                    for r in [*likes, *emojis]
+                ],
+            })
+        return rows
 
     def send_text(self, thread_id: str, text: str) -> str:
         item = self._call(lambda: self._c.direct_send(text, thread_ids=[thread_id]))

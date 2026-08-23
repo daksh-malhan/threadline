@@ -55,6 +55,15 @@ class FakeIGClient:
             for m in msgs
         ]
 
+    def fetch_events(self, thread_id: str, limit: int = 25) -> list[dict]:
+        """Current reaction state of the window, as raw rows. Deciding what
+        *changed* needs the store, so that lives in the Router."""
+        t = self._thread(thread_id)
+        msgs = sorted(t["messages"], key=lambda m: m["timestamp"])[-limit:]
+        return [{"item_id": m["item_id"],
+                 "reactions": [dict(r) for r in m.get("reactions", [])]}
+                for m in msgs]
+
     def send_text(self, thread_id: str, text: str) -> str:
         item_id = f"sent{next(self._counter)}"
         t = self._thread(thread_id)

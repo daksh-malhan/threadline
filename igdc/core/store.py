@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS message_ref (
     item_id            TEXT PRIMARY KEY,
     discord_message_id INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reactions (
+    item_id     TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL
+);
 """
 
 
@@ -130,3 +134,17 @@ class Store:
             "SELECT discord_message_id FROM message_ref WHERE item_id=?", (item_id,)
         ).fetchone()
         return row[0] if row else None
+
+    def reaction_fingerprint(self, item_id: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT fingerprint FROM reactions WHERE item_id = ?", (item_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_reaction_fingerprint(self, item_id: str, fingerprint: str) -> None:
+        """A fingerprint of who reacted with what — emoji and actor ids only,
+        never message text."""
+        self._conn.execute(
+            "INSERT INTO reactions(item_id, fingerprint) VALUES (?, ?) "
+            "ON CONFLICT(item_id) DO UPDATE SET fingerprint = excluded.fingerprint",
+            (item_id, fingerprint))
+        self._conn.commit()

@@ -108,6 +108,34 @@ class DiscordGateway:
             views.append(DiscordThreadView(thread.id, thread.name, footer or ""))
         return views
 
+    async def _thread(self, thread_id: int):
+        thread = self._client.get_channel(thread_id)
+        return thread if thread is not None else await self._client.fetch_channel(thread_id)
+
+    async def add_reaction(self, thread_id: int, message_id: int, emoji: str) -> None:
+        thread = await self._thread(thread_id)
+        message = await thread.fetch_message(message_id)
+        await message.add_reaction(emoji)
+
+    async def edit_message(self, thread_id: int, message_id: int, content: str) -> None:
+        """Edit, never delete — see `DiscordInbox.mark_unsent`."""
+        thread = await self._thread(thread_id)
+        message = await thread.fetch_message(message_id)
+        await message.edit(content=content)
+
+    async def history_footers(self, thread_id: int, limit: int = 100) -> list[tuple[int, str]]:
+        """(message_id, marker footer) for the recent window — how a wiped
+        database finds a message again."""
+        thread = await self._thread(thread_id)
+        rows: list[tuple[int, str]] = []
+        async for message in thread.history(limit=limit):
+            for embed in message.embeds:
+                footer = embed.footer.text if embed.footer else None
+                if footer:
+                    rows.append((message.id, footer))
+                    break
+        return rows
+
     async def newest_message_footer(self, thread_id: int) -> str | None:
         thread = self._client.get_channel(thread_id)
         if thread is None:

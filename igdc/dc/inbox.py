@@ -151,6 +151,57 @@ class DiscordInbox:
         self.store.set_cursor(msg.thread_id, msg.timestamp)
         return message_id
 
+    async def _locate(self, discord_thread_id: int, item_id: str) -> int | None:
+        """Cache first, then Discord. Discord is the system of record, so a
+        wiped database must still be able to find the message by its marker."""
+        message_id = self.store.discord_message_for(item_id)
+        if message_id is not None:
+            return message_id
+        history = getattr(self.gateway, "history_footers", None)
+        if history is None:
+            return None
+        for candidate_id, footer in await history(discord_thread_id):
+            decoded = decode_message_marker(footer)
+            if decoded and decoded[0] == item_id:
+                self.store.put_message_ref(item_id, candidate_id)
+                return candidate_id
+        return None
+
+    async def apply_reaction(self, discord_thread_id: int, item_id: str, emoji: str) -> bool:
+        message_id = await self._locate(discord_thread_id, item_id)
+        if message_id is None:
+            log.info("no discord message for %s; reaction dropped", item_id)
+            return False
+        try:
+            await self.gateway.add_reaction(discord_thread_id, message_id, emoji)
+        except Exception as exc:
+            # Discord refuses emoji it does not know. Say it in words instead
+            # of losing the signal.
+            log.info("discord rejected reaction %s (%s); posting a note", emoji, exc)
+            await self.gateway.post_webhook(
+                thread_id=discord_thread_id,
+                username="igdc",
+                avatar_url=None,
+                content=f"*reacted {emoji}*",
+                footer="",
+            )
+        return True
+
+    async def mark_unsent(self, discord_thread_id: int, item_id: str) -> bool:
+        """Struck through, never deleted — an unsend should leave a scar, not a
+        hole, or the Discord copy silently disagrees with Instagram."""
+        message_id = await self._locate(discord_thread_id, item_id)
+        if message_id is None:
+            log.info("no discord message for %s; unsend not mirrored", item_id)
+            return False
+        current = ""
+        contents = getattr(self.gateway, "contents", None)
+        if contents is not None:
+            current = contents.get(message_id, "")
+        await self.gateway.edit_message(discord_thread_id, message_id,
+                                        f"~~{current}~~ *(unsent)*")
+        return True
+
     async def rebuild_mappings(self) -> dict[str, int]:
         """Discord is the system of record. This is what makes the DB throwaway."""
         found: dict[str, int] = {}
