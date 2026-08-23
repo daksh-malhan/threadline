@@ -82,10 +82,21 @@ Leave it running. To run it unattended:
 
 ```bash
 cp ops/com.igdc.bridge.plist ~/Library/LaunchAgents/
-launchctl load -w ~/Library/LaunchAgents/com.igdc.bridge.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.igdc.bridge.plist
 ```
 
-It starts at login and restarts if it crashes. Logs land in `logs/`.
+It starts at login and respawns if it crashes. Logs land in `logs/launchd.err.log`.
+
+Check on it, or stop it:
+
+```bash
+launchctl print gui/$(id -u)/com.igdc.bridge | grep -E 'state|pid'
+launchctl bootout gui/$(id -u)/com.igdc.bridge          # stop it entirely
+```
+
+**Do not run `uv run python -m igdc.main` by hand while the agent is loaded.**
+Two bridges polling the same account double-post every message and double the
+request rate Instagram sees. Stop the agent first.
 
 ---
 
