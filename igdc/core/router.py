@@ -10,6 +10,21 @@ from igdc.core.models import (
 log = logging.getLogger(__name__)
 
 
+def summarise_skipped(messages: list, cap: int) -> tuple[list, str | None]:
+    """Bound a catch-up burst after downtime.
+
+    Forwarding a thousand backlogged messages would both flood the thread and
+    look nothing like a human reading their DMs. Keep the newest `cap` and say
+    plainly what was dropped, rather than pretending the gap is not there.
+    """
+    if len(messages) <= cap:
+        return messages, None
+    skipped = len(messages) - cap
+    return messages[-cap:], (
+        f"*{skipped} older messages skipped while catching up — "
+        f"open Instagram to read them.*")
+
+
 class Router:
     """Decides what crosses from Instagram into Discord, and forwards it.
 
@@ -18,9 +33,10 @@ class Router:
     """
 
     def __init__(self, store, inbox, ig, me_id: str, backfill_messages: int = 25,
-                 me: Participant | None = None) -> None:
+                 me: Participant | None = None, catchup_cap: int = 50) -> None:
         self.store, self.inbox, self.ig, self.me_id = store, inbox, ig, me_id
         self.backfill_messages = backfill_messages
+        self.catchup_cap = catchup_cap
         # Instagram's `thread.users` excludes the logged-in account, so no
         # snapshot can name the sender of your own messages. Without this they
         # post to Discord as `@unknown`.
@@ -107,10 +123,13 @@ class Router:
         if created:
             await self._backfill(thread_id, snap)
         messages = await asyncio.to_thread(self.ig.fetch_messages, snap.thread_id, 25)
+        pending = [m for m in sorted(messages, key=lambda m: m.timestamp)
+                   if self.should_forward(m)]
+        pending, note = summarise_skipped(pending, self.catchup_cap)
+        if note:
+            await self.inbox.post_notice(thread_id, note)
         forwarded = 0
-        for msg in sorted(messages, key=lambda m: m.timestamp):
-            if not self.should_forward(msg):
-                continue
+        for msg in pending:
             sender = self._sender(snap, msg)
             # post_message is what advances mark_seen/set_cursor — dedupe state
             # moves only after Discord has accepted the message, so a crash

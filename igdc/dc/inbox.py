@@ -113,6 +113,13 @@ class DiscordInbox:
                 footer="",
             )
 
+    async def post_notice(self, discord_thread_id: int, text: str) -> None:
+        """A line from the bridge itself, never from a person. No marker: it is
+        not a mirrored message and must not move the cursor."""
+        await self.gateway.post_webhook(
+            thread_id=discord_thread_id, username="igdc", avatar_url=None,
+            content=text, footer="")
+
     def _collect_media(self, msg: Message) -> tuple[list[Path], list[str]]:
         """Download what Discord can carry; describe what it cannot."""
         files: list[Path] = []
@@ -184,13 +191,7 @@ class DiscordInbox:
             # Discord refuses emoji it does not know. Say it in words instead
             # of losing the signal.
             log.info("discord rejected reaction %s (%s); posting a note", emoji, exc)
-            await self.gateway.post_webhook(
-                thread_id=discord_thread_id,
-                username="igdc",
-                avatar_url=None,
-                content=f"*reacted {emoji}*",
-                footer="",
-            )
+            await self.post_notice(discord_thread_id, f"*reacted {emoji}*")
         return True
 
     async def mark_unsent(self, discord_thread_id: int, item_id: str) -> bool:

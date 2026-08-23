@@ -69,6 +69,18 @@ async def _seed_cursors(inbox: DiscordInbox, mappings: dict[str, int]) -> int:
     return seeded
 
 
+def _stale_threads(store: Store, mappings: dict[str, int], older_than: float = 3600.0) -> int:
+    """How many mapped threads have not been polled within the hour — i.e. how
+    much backlog a restart is about to walk into."""
+    now = datetime.now(tz=timezone.utc)
+    stale = 0
+    for ig_thread_id in mappings:
+        cursor = store.get_cursor(ig_thread_id)
+        if cursor is None or (now - cursor).total_seconds() > older_than:
+            stale += 1
+    return stale
+
+
 def _build_ig(cfg: Config) -> InstagrapiClient:
     pacer = Pacer(min_gap=cfg.min_call_gap_seconds)
     return InstagrapiClient(load_session(cfg.session_path, cfg.ig_username), pacer)
@@ -121,6 +133,11 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
         log.info("rebuilt %d mappings from discord", len(mappings))
         seeded = await _seed_cursors(inbox, mappings)
         log.info("seeded %d cursors from discord markers", seeded)
+        stale = _stale_threads(store, mappings)
+        if stale:
+            log.info("catching up %d threads idle for over an hour", stale)
+            await notify(f"Starting up — catching up **{stale}** thread(s) "
+                         f"that have been idle for over an hour.")
         if selftest:
             await _selftest(inbox)
             return
@@ -141,7 +158,8 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True) -> None:
             log.warning("could not read own profile (%s); falling back to a name", exc)
             me = Participant(ig.me_id, cfg.ig_username, "you")
         router = Router(store=store, inbox=inbox, ig=ig, me_id=ig.me_id,
-                        backfill_messages=cfg.backfill_messages, me=me)
+                        backfill_messages=cfg.backfill_messages, me=me,
+                        catchup_cap=cfg.catchup_cap_per_thread)
         outbound = OutboundHandler(store=store, ig=ig,
                                    send_cap=SendCap(per_hour=cfg.sends_per_hour,
                                                     new_convos_per_day=cfg.new_convos_per_day),
