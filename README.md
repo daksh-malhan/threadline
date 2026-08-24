@@ -1,5 +1,12 @@
 # threadline
 
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
+[![tests](https://img.shields.io/badge/tests-145%20passing-brightgreen)](tests/)
+[![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](#requirements)
+[![privacy gate](https://img.shields.io/badge/privacy%20gate-passing-brightgreen)](ops/audit-privacy.sh)
+[![Instagram ToS](https://img.shields.io/badge/Instagram%20ToS-violates-red)](#%EF%B8%8F-read-this-before-you-start)
+
 **Read your Instagram DMs in Discord, and reply from there.**
 
 threadline runs on your own machine, logs into *your* Instagram account, and
