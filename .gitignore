@@ -29,3 +29,6 @@ graphify-out/
 # --- os / editor cruft ---
 .DS_Store
 *.vsix
+
+# local, owner-specific audit patterns — never commit
+ops/audit-private-patterns.txt
