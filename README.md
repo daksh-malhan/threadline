@@ -593,9 +593,18 @@ Test-driven, no network in the suite. `FakeIGClient` and `FakeGateway` stand in
 for Instagram and Discord, so all 145 tests run offline in under a second.
 
 ```bash
-uv run pytest -q          # everything
-uv run pytest -q -k media # one area
+uv run pytest -q            # everything
+uv run pytest -q -k media   # one area
+./ops/audit-privacy.sh      # privacy gate — run before every push
 ```
+
+`ops/audit-privacy.sh` walks every blob in every commit and every commit
+message looking for credentials, absolute home paths, personal emails and
+account-linkable Instagram or Discord ids, then proves `.gitignore` really does
+block `.env`, `session.json`, the database, logs, the media cache and the
+knowledge graph. It exits non-zero on any finding. If you fork this, add your
+own handle and ids to `ops/audit-private-patterns.txt` — one regex per line,
+gitignored, picked up automatically.
 
 The rules that matter if you're changing anything:
 
