@@ -152,9 +152,9 @@ def run(cfg: Config, selftest: bool = False, poll: bool = True,
         log.info("seeded %d cursors from discord markers", seeded)
         stale = _stale_threads(store, mappings)
         if stale:
+            # Log only. #ig-control is for things a human must act on — a
+            # routine restart catching up its backlog is not one of them.
             log.info("catching up %d threads idle for over an hour", stale)
-            await notify(f"Starting up — catching up **{stale}** thread(s) "
-                         f"that have been idle for over an hour.")
         if migrate:
             await _migrate(gateway)
             await client.close()
