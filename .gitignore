@@ -1,5 +1,7 @@
 # --- secrets and runtime state (never commit) ---
 .env
+.env.*
+!.env.example
 session.json
 
 # --- python ---
@@ -7,6 +9,9 @@ session.json
 __pycache__/
 *.pyc
 .pytest_cache/
+*.egg-info/
+build/
+dist/
 
 # --- runtime artifacts ---
 logs/
@@ -15,10 +20,12 @@ media_cache/
 *.sqlite3-wal
 *.sqlite3-shm
 
-# --- graphify: keep the graph, drop the machine-local state ---
-graphify-out/cache/
-graphify-out/cost.json
-graphify-out/.graphify_*
+# --- machine-local tooling state ---
+# The knowledge graph embeds absolute paths from the machine that built it,
+# so it stays local. Rebuild with: /graphify . --update
+graphify-out/
+.claude/
 
-# --- stray editor artifacts ---
+# --- os / editor cruft ---
+.DS_Store
 *.vsix

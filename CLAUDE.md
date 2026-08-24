@@ -132,8 +132,24 @@ uv run python -m igdc.main                   # run the bridge
 
 - **`/find-skills`** (`find-skills:find-skills`) — analyses this repo and surfaces Claude Code skills or plugins from known marketplaces that would help. Run it whenever you hit unfamiliar territory and suspect there is a better tool than improvising: before writing Discord or `instagrapi` glue by hand, when the tests need a fixture pattern you do not know, or when a section's tooling (launchd, webhooks, media handling) is outside what you have used here. Cheap to ask, and it beats reinventing something that already exists.
 - **`/caveman`** (`caveman:caveman`) — ultra-compressed reply mode, roughly 75% fewer tokens with full technical accuracy. **Activated at the start of every session — see § At the start of every session.** It compresses **what you say**, never what you write: code, tests, commit messages, spec and plan edits, and `CLAUDE.md` stay in full prose. Do not use it for a section's verification report — the human needs to read that clearly.
-- **`/graphify query "<question>"`** — this project already has a knowledge graph in `graphify-out/`. Ask it before grepping when the question is architectural ("what depends on the marker codec?", "why does §11 need §7?"). **Rebuilding it is mandatory, not optional: run `/graphify . --update` at the end of every section, after the verification block passes and before reporting to the human.** Do not ask whether to rebuild — a stale graph silently gives wrong answers to the next session, which is worse than no graph. Commit the refreshed `graphify-out/` alongside the section tick.
+- **`/graphify query "<question>"`** — this project already has a knowledge graph in `graphify-out/`. Ask it before grepping when the question is architectural ("what depends on the marker codec?", "why does §11 need §7?"). **Rebuilding it is mandatory, not optional: run `/graphify . --update` at the end of every section, after the verification block passes and before reporting to the human.** Do not ask whether to rebuild — a stale graph silently gives wrong answers to the next session, which is worse than no graph. **`graphify-out/` is gitignored and must stay that way**: it embeds absolute paths from the machine that built it and this repository is public. Rebuild it locally, never commit it.
 - **Superpowers process skills** — `superpowers:test-driven-development` for the inner loop, `superpowers:systematic-debugging` when something fails and the cause is not obvious, `superpowers:verification-before-completion` before claiming a section is done.
+
+## This repository is public
+
+It is published as `threadline`. Nothing that identifies the owner, their
+account, or their conversations may be committed.
+
+- **Never commit** `.env`, `session.json`, `*.sqlite3*`, `logs/`, `media_cache/`,
+  `graphify-out/`, or `.claude/`. `.gitignore` covers all of them; do not narrow it.
+- **No absolute paths.** Anything machine-specific goes in a template plus a
+  script that fills it in, the way `ops/` does.
+- **No real identifiers in tests, docs or comments** — not the owner's handle,
+  not real Discord guild/channel/thread ids, not real Instagram message ids or
+  post shortcodes. Fabricate them. Live verification output pasted into the plan
+  must be redacted first (`<thread-id>`, `<handle>`).
+- **Verification output is evidence, not a transcript.** Paste what proves the
+  gate passed, with the identifiers stripped.
 
 ## Deviations from the plan
 
@@ -169,4 +185,4 @@ Append dated entries here as they happen — one line each, with the reason.
 - **2026-08-23** — `_describe()` in `igdc/ig/client.py` names the item type it could not render (`*(unsupported: xma_profile — open Instagram)*`). This is deliberate: Instagram adds item types without warning, and a named gap is diagnosable from the Discord thread while an anonymous one is not. Do not replace it with a generic string.
 - **2026-08-23** — **Discord cannot relabel an already-posted webhook message.** `username` and `avatar_url` are accepted only by `Webhook.send`, never by `Webhook.edit_message` (the underlying `PATCH .../messages/{id}` takes no author fields). Messages posted before the `me` participant existed are stuck showing `@unknown`; only a delete-and-repost would change them, which loses chronology. New messages are correct.
 - **2026-08-23** — **§§5, 7, 8, 9, 10, 11, 12, 13, 14, 15 were ticked at the owner's explicit instruction, NOT by passing their live Verification gates.** Each Notes cell in the tracker states exactly what was and was not proven. Treat the ticks as "code complete, unit suite green" rather than "verified safe to build on". The three load-bearing gates in this file's table are in this position: the §6 rebuild-from-Discord gate **did** pass live; the §7 exactly-once gate passed in part (no duplicates across four restarts) but the unread-badge check was never done; the §11 echo-suppression gate has **never been exercised** — nothing has ever been sent to Instagram from Discord.
-- **2026-08-23** — The bridge now runs under launchd as `com.igdc.bridge` (`~/Library/LaunchAgents/`), loaded with `launchctl bootstrap gui/$(id -u)`. It starts at login and respawns on crash (`KeepAlive`/`SuccessfulExit=false`, `ThrottleInterval=60`). **Never run `uv run python -m igdc.main` by hand while the agent is loaded** — two bridges polling the same account double-post every message and double the Instagram request rate. Stop it first with `launchctl bootout gui/$(id -u)/com.igdc.bridge`.
+- **2026-08-23** — The bridge now runs under launchd as `com.igdc.bridge`, installed by `./ops/install-agent.sh`, which renders `ops/com.igdc.bridge.plist.template` into `~/Library/LaunchAgents/` with this checkout's absolute path and the local `uv`. It starts at login and respawns on crash (`KeepAlive`/`SuccessfulExit=false`, `ThrottleInterval=60`). **Never run `uv run python -m igdc.main` by hand while the agent is loaded** — two bridges polling the same account double-post every message and double the Instagram request rate. Stop it first with `launchctl bootout gui/$(id -u)/com.igdc.bridge`.

@@ -1,11 +1,9 @@
 [project]
 name = "igdc"
 version = "0.1.0"
-description = "Forwards Instagram DMs into a private Discord server and sends replies back out."
+description = "threadline — mirrors Instagram DMs into a private Discord server and sends replies back out."
 requires-python = ">=3.11"
-authors = [
-    { name = "threadline contributors", email = "noreply@example.com" }
-]
+license = "MIT"
 dependencies = [
     "discord-py>=2.3",
     "httpx>=0.28.1",
